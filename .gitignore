@@ -12,6 +12,7 @@ __pycache__/
 # Generated documentation and build products
 build/
 dist/
+/site/
 *.aux
 *.log
 *.out

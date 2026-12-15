@@ -19,10 +19,10 @@ def test_package_metadata_uses_one_development_version_source() -> None:
 
     assert metadata["build-system"] == {
         "build-backend": "hatchling.build",
-        "requires": ["hatchling>=1.27,<2"],
+        "requires": ["hatchling>=1.27,<2", "hatch-fancy-pypi-readme>=24.1,<26"],
     }
     assert metadata["project"]["name"] == "anyalgebra"
-    assert metadata["project"]["dynamic"] == ["version"]
+    assert metadata["project"]["dynamic"] == ["version", "readme"]
     assert metadata["project"]["requires-python"] == ">=3.11"
     assert metadata["project"]["dependencies"] == []
     assert metadata["project"]["license"] == "AGPL-3.0-only"
@@ -33,7 +33,7 @@ def test_package_metadata_uses_one_development_version_source() -> None:
     assert metadata["tool"]["hatch"]["build"]["targets"]["wheel"] == {
         "packages": ["src/anyalgebra"]
     }
-    assert anyalgebra.__version__ == _version.__version__ == "0.1.10"
+    assert anyalgebra.__version__ == _version.__version__ == "0.1.11"
 
 
 def test_neutral_package_exposes_only_version_and_typed_marker() -> None:

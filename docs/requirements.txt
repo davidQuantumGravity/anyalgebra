@@ -1,0 +1,10 @@
+# Packages that build the documentation website (mkdocs.yml).
+# Install with:  python -m pip install -r docs/requirements.txt
+# Build with:    mkdocs build --strict
+mkdocs>=1.6.1,<2
+mkdocs-material>=9.8,<10
+pymdown-extensions>=14,<15
+mkdocstrings[python]>=1.0,<2
+mkdocstrings-python>=2.0,<3
+# Lays out the function signatures on the API reference pages.
+ruff>=0.12,<1

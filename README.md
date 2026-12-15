@@ -3,6 +3,8 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/anyalgebra/"><img src="https://img.shields.io/pypi/v/anyalgebra?color=2563eb" alt="PyPI version"></a>
+  <a href="https://davidquantumgravity.github.io/anyalgebra/"><img src="https://img.shields.io/badge/docs-website-0891b2" alt="Documentation website"></a>
   <a href="https://github.com/davidQuantumGravity/anyalgebra/actions/workflows/ci.yml"><img src="https://github.com/davidQuantumGravity/anyalgebra/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <img src="https://img.shields.io/badge/python-3.11%20%7C%203.14-2563eb" alt="Python 3.11 to 3.14">
   <img src="https://img.shields.io/badge/dependencies-none-059669" alt="No dependencies">
@@ -62,7 +64,13 @@ operation.
 
 ## Install
 
-AnyAlgebra is not on a package index yet. Install it from a clone:
+AnyAlgebra needs Python 3.11 or newer and nothing else. Install it from PyPI:
+
+```powershell
+python -m pip install anyalgebra
+```
+
+For the latest development version, install it from a clone instead:
 
 ```powershell
 git clone https://github.com/davidQuantumGravity/anyalgebra.git
@@ -222,6 +230,10 @@ first = (1, 0, 0, 0, 0, 0)
 print(E6.show(E6.tensor(first, first)))
 for step in ab.maximal_subalgebras(E6):
     print(step.show(first), " under", step.target.name)
+routes = ab.explore("E8").paths("A1", max_steps=1)
+print([route.identifier for route in routes])
+spin_route = ab.explore("E8").path("B4", max_steps=2)
+print(spin_route.label)
 ```
 
 ```text
@@ -230,7 +242,18 @@ for step in ab.maximal_subalgebras(E6):
 27 = (15*,1) + (6,2)  under A5+A1
 27 = (3,3,1) + (3*,1,3*) + (1,3*,3)  under A2+A2+A2
 27 = 26 + 1  under F4
+27 = 27  under C4
+27 = 27  under A2
+27 = 27  under G2
+27 = (3*,7) + (6,1)  under A2+G2
+['E8.A1.v', 'E8.A1.vi', 'E8.A1.vii']
+E8 > D8 > B4
 ```
+
+`ab.explore(T)` displays the maximal-subalgebra tree, finds one selected path
+or every catalogued path to a target, and compares the resulting branchings.
+See the [representation and branching guide](docs/api/representations.md) for
+the complete E8 walkthrough and the catalog's stated completeness boundary.
 
 A check on basis elements is not a proof for every element. For that, give
 an element symbols for coordinates. One calculation with polynomials then
@@ -291,7 +314,7 @@ al.so(p, q), al.su(p, q), al.sl(n), al.sp(n)  classical Lie algebras
 al.root_system(family, rank)                  root systems of types A to G
 ls.identify(g), ls.root_decomposition(g)      which Lie algebra is this
 aw.lie_type(name), T.tensor(v, w)             representations, characters, products
-ab.maximal_subalgebras(T), ab.chains(S, T)    subalgebras, branching rules, chains
+ab.explore(T), ab.maximal_subalgebras(T)      branching trees, paths, comparisons
 ac.clifford(p, q, r), ac.grassmann(n)         Clifford and exterior algebras
 ac.gamma_matrices(p, q)                       exact gamma matrices in any signature
 aj.hermitian(A, n)                            Hermitian Jordan algebras; J3(O) is the Albert algebra
@@ -383,9 +406,16 @@ Experimental modules may change without notice.
 
 ### Not implemented yet
 
-Branching rules for real forms, the special subalgebras that are not
-listed in the [representations guide](docs/api/representations.md), finite
-subgroups, and Fierz identities are not implemented. Symbolic
+Real-form embedding compatibility is implemented for every E8 real form and
+for compact simple sources, but non-E8 noncompact compatibility tables and
+irreducible real-module reality structures are not yet implemented. Automatic
+Weyl-dimension enumeration of every isolated classical embedding above rank
+fifteen, disconnected groups, finite subgroups, and Fierz identities also
+remain open. Classical square and form-tensor families continue beyond rank
+fifteen, and the published abnormal catalog is reproduced through rank
+fifteen. The
+[representations guide](docs/api/representations.md) states the exact catalog
+boundary. Symbolic
 coefficients are polynomials only: there is no factoring or simplification
 of radicals. There is no universal `GL(n, A)` for an arbitrary nonassociative
 `A`; the matrix Lie module covers the cases that have an accepted definition
@@ -393,8 +423,8 @@ and rejects the others.
 
 ## Status
 
-The source reports version `0.1.10`. Each of `v0.1.8`, `v0.1.9` and `v0.1.10`
-is tagged. The 0.1.0 milestone
+The source reports development version `0.1.11`. Each of `v0.1.8`, `v0.1.9`
+and `v0.1.10` is tagged; v0.1.11 is not yet tagged. The 0.1.0 milestone
 closed all 60 planned v0.1 tasks, and its final task, `V01-060`, passed its
 readiness gate. The convenience layer and the family modules were added
 afterwards as the v0.1.x patches; they are tested against textbook
@@ -407,6 +437,24 @@ artifact evidence and its boundaries.
 These are engineering results. They do not establish correctness, a
 general algebra classification, or a physics claim. No project/scientific claim
 follows from a passing package or atlas gate.
+
+### Version numbers
+
+A version number names what you can install:
+
+- `0.1.x` patches add functions, families and fixes. They do not break the
+  documented v0.1 kernel API. The convenience layer (`anyalgebra.easy`) and
+  the family modules may still change; the changelog says what changed.
+- `0.2.0` will be published when the convenience layer and the family
+  modules are declared stable. After that, only a minor release (`0.3.0`,
+  and so on) may break working code, and the changelog says what to change.
+  A changed convention, file format or returned value counts as a break;
+  correcting a wrong answer is a fix.
+- `anyalgebra.experimental` carries no promise and may change in any
+  release.
+
+Research goals are planned separately as milestones `R1`, `R2`, and so on.
+They are not package versions.
 
 ## Development
 
@@ -451,8 +499,21 @@ The package must import with its required dependencies alone. Optional
 adapters belong behind capability interfaces and stay out of the neutral-core
 import path.
 
+## Notebooks
+
+Five short notebooks, stored with their outputs, show the package at work:
+[octonions and the Fano plane](notebooks/01_octonions.ipynb),
+[your own structure](notebooks/02_your_own_structure.ipynb),
+[which Lie algebra is this?](notebooks/03_which_lie_algebra.ipynb),
+[representations of E6](notebooks/04_e6_branching.ipynb), and
+[a chain to the Standard Model](notebooks/05_chain_to_the_standard_model.ipynb).
+Each opens in Google Colab from its badge; see the
+[notebook index](notebooks/README.md).
+
 ## Documentation
 
+The documentation website is at
+<https://davidquantumgravity.github.io/anyalgebra/>. In the repository,
 [`docs/README.md`](docs/README.md) is the index and defines which document
 controls when two disagree. The main entries are the
 [architecture decisions](docs/architecture/architecture-decisions/README.md),
@@ -468,6 +529,8 @@ src/anyalgebra/    # the package; only names listed in the API docs are public
 tests/             # observable contract tests
 docs/              # contracts and guides
 examples/          # runnable example scripts
+notebooks/         # Jupyter notebooks, stored with their outputs
+mkdocs.yml         # configuration of the documentation website
 tools/             # release, reproduction, and audit scripts
 ```
 

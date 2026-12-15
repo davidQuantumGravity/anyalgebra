@@ -11,7 +11,7 @@ its weights and decomposes the result::
     step = ab.regular(E6, 0, extended=False)  # D5+U1
     print(step.target.name, "|", step.show((1, 0, 0, 0, 0, 0)))
 
-Projection matrices are *derived*, never typed in:
+Projection matrices come from these constructions:
 
 * regular subalgebras, from the Dynkin diagram or the extended diagram
   (Borel and de Siebenthal);
@@ -20,6 +20,11 @@ Projection matrices are *derived*, never typed in:
 * any subalgebra given by explicit elements of a Lie algebra, through
   :mod:`anyalgebra.lie_structure`.
 
+The nonregular exceptional entries that those constructions do not generate
+are a finite catalog of standard projection data, checked by exact character
+restriction, dimensions, and embedding indices. :func:`explore` displays the
+catalog, finds one or all bounded paths, and states its completeness boundary.
+
 Nodes of a diagram count from zero in the Bourbaki numbering; the extra node
 of an extended diagram has the number ``rank``.
 """
@@ -27,9 +32,10 @@ of an extended diagram has the number ``rank``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
-from itertools import permutations
-from math import gcd, lcm
+from itertools import pairwise, permutations
+from math import gcd, isqrt, lcm
 
 import anyalgebra.lie_structure as ls
 from anyalgebra.easy import EasyError
@@ -77,12 +83,19 @@ class Embedding:
         target: LieType,
         projection: Sequence[Sequence[Number]],
         label: str = "",
+        *,
+        identifier: str | None = None,
+        kind: str = "custom",
+        conjugacy_class: str | None = None,
     ) -> None:
         rows = tuple(tuple(Fraction(v) for v in row) for row in projection)
         if len(rows) != target.rank or any(len(row) != source.rank for row in rows):
             raise EasyError("shape", "the projection does not fit the two types")
         self.source, self.target, self.projection = source, target, rows
         self.label = label or f"{source.name} > {target.name}"
+        self.identifier = identifier or self.label
+        self.kind = kind
+        self.conjugacy_class = conjugacy_class
 
     def project(self, weight: Sequence[Number]) -> Weight:
         """Return the weight of the subalgebra that a weight restricts to."""
@@ -120,7 +133,12 @@ class Embedding:
             for row in other.projection
         ]
         return Embedding(
-            self.source, other.target, rows, f"{self.label} > {other.target.name}"
+            self.source,
+            other.target,
+            rows,
+            f"{self.label} > {other.target.name}",
+            identifier=f"{self.identifier}/{other.identifier}",
+            kind="composite",
         )
 
     def index(self) -> tuple[Fraction, ...]:
@@ -234,6 +252,9 @@ def regular(source: LieType, node: int, *, extended: bool = True) -> Embedding:
     where = f"node {node}" + (" of the extended diagram" if extended else "")
     found = _assemble(source, pieces, charges)
     found.label = f"{source.name} > {found.target.name} ({where})"
+    suffix = "extended" if extended else "levi"
+    found.identifier = f"{source.name}.{suffix}.node{node}.{found.target.name}"
+    found.kind = suffix
     return found
 
 
@@ -268,7 +289,12 @@ def on_factor(source: LieType, position: int, inner: Embedding) -> Embedding:
         full = [Fraction(0)] * source.rank
         full[source.semisimple_rank + k] = Fraction(1)
         charges.append(full)
-    return _assemble(source, pieces, charges)
+    found = _assemble(source, pieces, charges)
+    found.label = f"{source.name} > {found.target.name} (factor {position})"
+    found.identifier = f"{source.name}.factor{position}.{inner.identifier}"
+    found.kind = inner.kind
+    found.conjugacy_class = inner.conjugacy_class
+    return found
 
 
 # --- special subalgebras -----------------------------------------------------
@@ -282,7 +308,22 @@ def principal_sl2(source: LieType) -> Embedding:
         2 * sum((source.inverse_cartan[i][j] for j in range(size)), Fraction(0))
         for i in range(size)
     ]
-    return Embedding(source, lie_type("A1"), [row], f"{source.name} > A1 (principal)")
+    exceptional_class = {"G2": "i", "F4": "ii", "E7": "iii", "E8": "v"}
+    class_name = exceptional_class.get(source.name)
+    identifier = (
+        f"{source.name}.A1.{class_name}"
+        if class_name is not None
+        else f"{source.name}.A1.principal"
+    )
+    return Embedding(
+        source,
+        lie_type("A1"),
+        [row],
+        f"{source.name} > A1 (principal)",
+        identifier=identifier,
+        kind="principal",
+        conjugacy_class=class_name or "principal",
+    )
 
 
 _FOLDINGS = {
@@ -297,7 +338,14 @@ def folding(source: LieType) -> Embedding:
         raise EasyError("type", f"no folding is recorded for {source.name}")
     name, orbits = _FOLDINGS[source.name]
     rows = [[int(j in orbit) for j in range(source.rank)] for orbit in orbits]
-    return Embedding(source, lie_type(name), rows, f"{source.name} > {name} (folding)")
+    return Embedding(
+        source,
+        lie_type(name),
+        rows,
+        f"{source.name} > {name} (folding)",
+        identifier=f"{source.name}.{name}.folding",
+        kind="folding",
+    )
 
 
 def _defining_weights(target: LieType, count: int) -> list[Weight]:
@@ -356,7 +404,14 @@ def via_representation(
     ]
     first = [0] * target.rank
     first[0] = 1
-    found = Embedding(target, sub, rows, f"{name} > {sub.name} (by representation)")
+    found = Embedding(
+        target,
+        sub,
+        rows,
+        f"{name} > {sub.name} (by representation)",
+        identifier=f"{name}.representation.{sub.name}",
+        kind="representation",
+    )
     projected: Character = {}
     for weight, multiplicity in target.character(first).items():
         image = found.project(weight)
@@ -429,10 +484,477 @@ def from_subalgebra(
     ]
     found_embedding = _assemble(source, pieces, [])
     found_embedding.label = f"{algebra.name} > {sub.name} (explicit)"
+    found_embedding.identifier = f"{source.name}.explicit.{found_embedding.target.name}"
+    found_embedding.kind = "explicit"
     return found_embedding
 
 
 # --- maximal subalgebras, chains and regular subalgebras ---------------------
+
+# Dynkin-label projections for the nonregular maximal connected reductive
+# embeddings of the exceptional complex algebras.  The rows use Bourbaki
+# numbering.  They were independently converted from the standard orthogonal
+# coordinate descriptions used in the Weyl-character literature and checked
+# against Slansky's branching tables.  The tests verify full character
+# restriction, dimensions, and Dynkin indices.  The roman A1 classes follow
+# Testerman's conventional labels.
+_EXCEPTIONAL_SPECIAL: dict[
+    str, tuple[tuple[str, tuple[tuple[int, ...], ...], str, str | None], ...]
+] = {
+    "F4": (
+        (
+            "A1+G2",
+            ((4, 8, 6, 4), (1, 0, 1, 0), (0, 1, 0, 0)),
+            "F4.A1+G2",
+            None,
+        ),
+    ),
+    "E6": (
+        (
+            "C4",
+            (
+                (0, 2, 1, 2, 1, 0),
+                (1, 0, 0, 0, 0, 1),
+                (0, 0, 1, 0, 1, 0),
+                (0, 0, 0, 1, 0, 0),
+            ),
+            "E6.C4",
+            None,
+        ),
+        (
+            "A2",
+            ((2, 4, 5, 9, 5, 2), (2, 1, 2, 0, 2, 2)),
+            "E6.A2",
+            None,
+        ),
+        (
+            "G2",
+            ((2, 1, 2, 0, 2, 2), (0, 1, 1, 3, 1, 0)),
+            "E6.G2",
+            None,
+        ),
+        (
+            "A2+G2",
+            (
+                (2, 1, 2, 2, 1, 0),
+                (0, 1, 1, 2, 2, 2),
+                (0, 1, 1, 0, 1, 0),
+                (0, 0, 0, 1, 0, 0),
+            ),
+            "E6.A2+G2",
+            None,
+        ),
+    ),
+    "E7": (
+        (
+            "C3+G2",
+            (
+                (2, 1, 2, 2, 1, 0, 0),
+                (0, 1, 1, 2, 2, 2, 0),
+                (0, 0, 0, 0, 0, 0, 1),
+                (0, 1, 1, 1, -1, 0, 0),
+                (0, 0, 0, 0, 1, 0, 0),
+            ),
+            "E7.C3+G2",
+            None,
+        ),
+        (
+            "F4+A1",
+            (
+                (0, 1, 0, 0, 0, 0, 0),
+                (0, 0, 0, 1, 0, 0, 0),
+                (0, 0, 1, 0, 1, 0, 0),
+                (1, 0, 0, 0, 0, 1, 0),
+                (2, 3, 4, 6, 5, 4, 3),
+            ),
+            "E7.F4+A1",
+            None,
+        ),
+        (
+            "A1+A1",
+            ((4, 4, 6, 6, 0, 2, 2), (6, 9, 12, 18, 15, 10, 5)),
+            "E7.A1+A1",
+            None,
+        ),
+        (
+            "G2+A1",
+            (
+                (1, 0, 3, 4, 4, 3, 1),
+                (-1, 0, -2, -2, -2, -2, -1),
+                (4, 7, 8, 12, 9, 6, 3),
+            ),
+            "E7.G2+A1",
+            None,
+        ),
+        (
+            "A2",
+            ((4, 7, 9, 11, 7, 6, 0), (4, 4, 6, 11, 10, 6, 6)),
+            "E7.A2",
+            None,
+        ),
+        (
+            "A1",
+            ((26, 37, 50, 72, 57, 40, 21),),
+            "E7.A1.iv",
+            "iv",
+        ),
+    ),
+    "E8": (
+        (
+            "F4+G2",
+            (
+                (0, 0, 0, 0, 0, 0, 0, 1),
+                (0, 0, 0, 0, 0, 0, 1, 0),
+                (0, 1, 1, 2, 2, 2, 0, 0),
+                (2, 1, 2, 2, 1, 0, 0, 0),
+                (0, 1, 1, 1, -1, 0, 0, 0),
+                (0, 0, 0, 0, 1, 0, 0, 0),
+            ),
+            "E8.F4+G2",
+            None,
+        ),
+        (
+            "A2+A1",
+            (
+                (-2, 0, -3, -2, -2, -2, -3, -2),
+                (1, 0, 3, 4, 4, 4, 3, 1),
+                (10, 16, 20, 30, 24, 18, 12, 6),
+            ),
+            "E8.A2+A1",
+            None,
+        ),
+        (
+            "B2",
+            ((4, 3, 8, 9, 5, 4, 3, 0), (4, 10, 8, 16, 16, 12, 8, 6)),
+            "E8.B2",
+            None,
+        ),
+        (
+            "A1",
+            ((72, 106, 142, 210, 172, 132, 90, 46),),
+            "E8.A1.vi",
+            "vi",
+        ),
+        (
+            "A1",
+            ((60, 88, 118, 174, 142, 108, 74, 38),),
+            "E8.A1.vii",
+            "vii",
+        ),
+    ),
+}
+
+
+def _exceptional_specials(source: LieType, *, a1: bool) -> list[Embedding]:
+    """Return the tabulated nonregular exceptional embeddings."""
+    found = []
+    for target, rows, identifier, conjugacy_class in _EXCEPTIONAL_SPECIAL.get(
+        source.name, ()
+    ):
+        if (target == "A1") != a1:
+            continue
+        found.append(
+            Embedding(
+                source,
+                lie_type(target),
+                rows,
+                f"{source.name} > {target} (special"
+                + (f", class {conjugacy_class}" if conjugacy_class else "")
+                + ")",
+                identifier=identifier,
+                kind="special",
+                conjugacy_class=conjugacy_class,
+            )
+        )
+    return found
+
+
+def _linear_tensor_subalgebras(source: LieType) -> list[Embedding]:
+    """Return ``sl(a) + sl(b)`` in ``sl(ab)`` for every factorization."""
+    family, size = source.factors[0]
+    if family != "A":
+        return []
+    degree = size + 1
+    found = []
+    for left in range(2, isqrt(degree) + 1):
+        if degree % left:
+            continue
+        right = degree // left
+        factors = sorted(
+            (("A", right - 1), ("A", left - 1)),
+            key=lambda factor: (-factor[1], factor[0]),
+        )
+        sub = LieType(factors)
+        highest = []
+        for _, rank in factors:
+            highest.extend([1] + [0] * (rank - 1))
+        step = via_representation(sub, [highest], "sl")
+        step.label = f"{source.name} > {sub.name} (tensor product)"
+        step.identifier = f"{source.name}.tensor.{sub.name}"
+        step.kind = "tensor"
+        found.append(step)
+    return found
+
+
+def _odd_orthogonal_sums(source: LieType) -> list[Embedding]:
+    """Return ``so(2p+1) + so(2q+1)`` in ``so(2p+2q+2)``."""
+    family, size = source.factors[0]
+    if family != "D":
+        return []
+    found = []
+    for left in range(1, (size - 1) // 2 + 1):
+        right = size - 1 - left
+        if left > right:
+            continue
+        raw = [
+            (("A", 1), 2) if value == 1 else (("B", value), 1)
+            for value in (right, left)
+        ]
+        raw.sort(key=lambda item: (-item[0][1], item[0][0]))
+        sub = LieType([factor for factor, _ in raw])
+        summands = []
+        offset = 0
+        for factor, defining_label in raw:
+            weight = [0] * sub.rank
+            weight[offset] = defining_label
+            summands.append(weight)
+            offset += factor[1]
+        step = via_representation(sub, summands, "so")
+        step.label = f"{source.name} > {sub.name} (odd orthogonal sum)"
+        step.identifier = f"{source.name}.odd-sum.{sub.name}"
+        step.kind = "direct-sum"
+        found.append(step)
+    return found
+
+
+def _weight_identifier(highest: Sequence[int]) -> str:
+    return "-".join(str(value) for value in highest)
+
+
+def _square_subalgebras(source: LieType) -> list[Embedding]:
+    """Return the exterior- and symmetric-square ``A``-series embeddings."""
+    family, source_rank = source.factors[0]
+    if family != "A":
+        return []
+    degree = source_rank + 1
+    found = []
+    for target_rank in range(2, source_rank + 1):
+        target = lie_type(f"A{target_rank}")
+        candidates = (
+            (
+                target_rank * (target_rank + 1) // 2,
+                (0, 1, *(0 for _ in range(target_rank - 2))),
+                "exterior-square",
+            ),
+            (
+                (target_rank + 1) * (target_rank + 2) // 2,
+                (2, *(0 for _ in range(target_rank - 1))),
+                "symmetric-square",
+            ),
+        )
+        for dimension, highest, kind in candidates:
+            if dimension != degree:
+                continue
+            step = via_representation(target, [highest], "sl")
+            step.label = f"{source.name} > {target.name} ({kind})"
+            step.identifier = (
+                f"{source.name}.{kind}.{target.name}.{_weight_identifier(highest)}"
+            )
+            step.kind = kind
+            found.append(step)
+    return found
+
+
+def _orthogonal_module(
+    dimension: int,
+) -> tuple[tuple[tuple[str, int], ...], tuple[int, ...]] | None:
+    """Return a canonical simple type and its defining ``so(dimension)`` module."""
+    if dimension == 3:
+        return (("A", 1),), (2,)
+    if dimension == 4:
+        # so(4) is not simple; its tensor embeddings factor through a larger
+        # simple form-tensor subgroup and are therefore not maximal.
+        return None
+    if dimension == 5:
+        return (("B", 2),), (1, 0)
+    if dimension == 6:
+        return (("A", 3),), (0, 1, 0)
+    if dimension >= 7 and dimension % 2:
+        rank = (dimension - 1) // 2
+        return (("B", rank),), (1, *(0 for _ in range(rank - 1)))
+    if dimension >= 8:
+        rank = dimension // 2
+        return (("D", rank),), (1, *(0 for _ in range(rank - 1)))
+    return None
+
+
+def _symplectic_module(
+    dimension: int,
+) -> tuple[tuple[tuple[str, int], ...], tuple[int, ...]] | None:
+    """Return a canonical simple type and its defining ``sp(dimension)`` module."""
+    if dimension < 2 or dimension % 2:
+        return None
+    if dimension == 2:
+        return (("A", 1),), (1,)
+    rank = dimension // 2
+    return (("C", rank),), (1, *(0 for _ in range(rank - 1)))
+
+
+def _tensor_step(
+    source: LieType,
+    left: tuple[tuple[tuple[str, int], ...], tuple[int, ...]],
+    right: tuple[tuple[tuple[str, int], ...], tuple[int, ...]],
+    *,
+    into: str,
+    kind: str,
+) -> Embedding:
+    factors = (*left[0], *right[0])
+    highest = (*left[1], *right[1])
+    target = LieType(factors)
+    step = via_representation(target, [highest], into)
+    step.label = f"{source.name} > {target.name} ({kind})"
+    step.identifier = f"{source.name}.{kind}.{target.name}"
+    step.kind = kind
+    return step
+
+
+def _form_tensor_subalgebras(source: LieType) -> list[Embedding]:
+    """Return the parameterized orthogonal and symplectic tensor families."""
+    family, rank = source.factors[0]
+    if family not in ("B", "C", "D"):
+        return []
+    degree = 2 * rank + int(family == "B")
+    found = []
+
+    if family in ("B", "D"):
+        for left_dimension in range(3, isqrt(degree) + 1):
+            if degree % left_dimension:
+                continue
+            right_dimension = degree // left_dimension
+            left = _orthogonal_module(left_dimension)
+            right = _orthogonal_module(right_dimension)
+            if left is not None and right is not None:
+                found.append(
+                    _tensor_step(
+                        source,
+                        left,
+                        right,
+                        into="so",
+                        kind="orthogonal-tensor",
+                    )
+                )
+
+    if family == "D":
+        for left_dimension in range(2, isqrt(degree) + 1, 2):
+            if degree % left_dimension:
+                continue
+            right_dimension = degree // left_dimension
+            left = _symplectic_module(left_dimension)
+            right = _symplectic_module(right_dimension)
+            if left is not None and right is not None:
+                found.append(
+                    _tensor_step(
+                        source,
+                        left,
+                        right,
+                        into="so",
+                        kind="symplectic-tensor",
+                    )
+                )
+
+    if family == "C":
+        for orthogonal_dimension in range(3, degree + 1):
+            if degree % orthogonal_dimension:
+                continue
+            symplectic_dimension = degree // orthogonal_dimension
+            orthogonal = _orthogonal_module(orthogonal_dimension)
+            symplectic = _symplectic_module(symplectic_dimension)
+            if orthogonal is not None and symplectic is not None:
+                found.append(
+                    _tensor_step(
+                        source,
+                        orthogonal,
+                        symplectic,
+                        into="sp",
+                        kind="orthogonal-symplectic-tensor",
+                    )
+                )
+    return found
+
+
+# Abnormal simple irreducible embeddings absent from the generic regular,
+# form, square, tensor-product, and direct-sum constructions.  Every entry is
+# rebuilt from the exact target character by via_representation rather than
+# storing a hand-written projection matrix.  Together with the parameterized
+# families above, this covers the published rank-fifteen benchmark.  A fully
+# automatic Weyl-dimension enumeration above that benchmark remains separate.
+_CLASSICAL_IRREDUCIBLE: dict[str, tuple[tuple[str, tuple[int, ...], str], ...]] = {
+    "A5": (("A2", (2, 0), "sl"),),
+    "B7": (("A3", (1, 0, 1), "so"),),
+    "C7": (("C3", (0, 0, 1), "sp"),),
+    "C8": (("C2", (1, 1), "sp"),),
+    "D4": (("A2", (1, 1), "so"),),
+    "D5": (("C2", (2, 0), "so"),),
+    "D7": (
+        ("C3", (0, 1, 0), "so"),
+        ("C2", (0, 2), "so"),
+        ("G2", (0, 1), "so"),
+    ),
+    "D8": (("B4", (0, 0, 0, 1), "so"),),
+    "A9": (("A2", (3, 0), "sl"),),
+    "A14": (
+        ("A2", (4, 0), "sl"),
+        ("A2", (2, 1), "sl"),
+    ),
+    "A15": (("D5", (0, 0, 0, 1, 0), "sl"),),
+    "B10": (
+        ("B3", (0, 1, 0), "so"),
+        ("C3", (2, 0, 0), "so"),
+    ),
+    "B13": (
+        ("A2", (2, 2), "so"),
+        ("B3", (2, 0, 0), "so"),
+        ("C4", (0, 1, 0, 0), "so"),
+    ),
+    "C10": (("A5", (0, 0, 1, 0, 0), "sp"),),
+    "D10": (("A3", (0, 2, 0), "so"),),
+    "D12": (("A4", (1, 0, 0, 1), "so"),),
+    "D13": (("F4", (0, 0, 0, 1), "so"),),
+    "D14": (("D4", (0, 1, 0, 0), "so"),),
+}
+
+
+def _classical_irreducibles(source: LieType) -> list[Embedding]:
+    """Build the abnormal table of special irreducible classical embeddings."""
+    found = []
+    for target_name, highest, into in _CLASSICAL_IRREDUCIBLE.get(source.name, ()):
+        target = lie_type(target_name)
+        step = via_representation(target, [highest], into)
+        if step.source != source:  # pragma: no cover - guards table maintenance
+            raise EasyError(
+                "type",
+                f"{target_name} representation {highest} embeds in "
+                f"{step.source.name}, not {source.name}",
+            )
+        weight_id = _weight_identifier(highest)
+        step.label = (
+            f"{source.name} > {target.name} (irreducible highest weight {highest})"
+        )
+        step.identifier = f"{source.name}.irreducible.{target.name}.{weight_id}"
+        step.kind = "irreducible"
+        found.append(step)
+    return found
+
+
+def _classical_specials(source: LieType) -> list[Embedding]:
+    return (
+        _linear_tensor_subalgebras(source)
+        + _odd_orthogonal_sums(source)
+        + _classical_irreducibles(source)
+        + _square_subalgebras(source)
+        + _form_tensor_subalgebras(source)
+    )
+
 
 _PRINCIPAL_MAXIMAL = {("A", 2), ("G", 2), ("F", 4), ("E", 7), ("E", 8)}
 
@@ -447,12 +969,7 @@ def _maximal_simple(source: LieType) -> list[Embedding]:
             found.append(regular(source, node, extended=False))
     if source.name in _FOLDINGS and source.name == "E6":
         found.append(folding(source))
-    if (
-        (family, size) in _PRINCIPAL_MAXIMAL
-        or (family == "B" and size != 3)
-        or family == "C"
-    ):
-        found.append(principal_sl2(source))
+    found.extend(_exceptional_specials(source, a1=False))
     special: list[tuple[str, list[list[int]], str]] = []
     if family == "A" and size >= 3:
         total = size + 1
@@ -467,24 +984,37 @@ def _maximal_simple(source: LieType) -> list[Embedding]:
         try:
             sub = lie_type(name)
             first = [1] + [0] * (sub.rank - 1)
-            found.append(via_representation(sub, [first, *extra], into))
+            step = via_representation(sub, [first, *extra], into)
+            step.label = f"{source.name} > {sub.name} (defining form)"
+            step.identifier = f"{source.name}.form.{sub.name}"
+            step.kind = "defining-form"
+            found.append(step)
         except EasyError:
             continue
+    found.extend(_classical_specials(source))
+    if (
+        (family, size) in _PRINCIPAL_MAXIMAL
+        or (family == "B" and size != 3)
+        or family == "C"
+    ):
+        found.append(principal_sl2(source))
+    found.extend(_exceptional_specials(source, a1=True))
     return found
 
 
 def maximal_subalgebras(source: LieType) -> list[Embedding]:
     """Return maximal subalgebras, one step down, with their projections.
 
-    For each simple factor the list holds: the regular maximal subalgebras
-    (a node with a prime mark deleted from the extended diagram, or a node
-    with mark 1 replaced by a ``U1``); the principal ``A1`` where it is
-    maximal; ``F4`` in ``E6``; and the classical cases ``so(n)`` and
-    ``sp(n)`` in ``sl(n)``, ``so(2n-1)`` in ``so(2n)`` and ``G2`` in
-    ``so(7)``.  The other special subalgebras, among them tensor-product
-    subalgebras of the classical algebras and most special subalgebras of
-    the exceptional ones, are not listed; build them with
-    :func:`via_representation` or :func:`from_subalgebra`.
+    For an exceptional simple source this is the complete catalog of maximal
+    connected reductive complex subalgebras.  For classical factors it
+    includes regular and Levi embeddings, defining-form families, linear
+    tensor products, odd-orthogonal direct sums, parameterized square and
+    form-tensor families, the abnormal special irreducible table through rank
+    fifteen, and maximal principal ``A1`` embeddings.  Other simple
+    irreducible classical embeddings can be built with
+    :func:`via_representation` or :func:`from_subalgebra`; automatic
+    Weyl-dimension enumeration above the benchmark is not yet performed.
+    :func:`catalog_coverage` reports this boundary programmatically.
 
     Two subalgebras of the same type that restrict the adjoint
     representation in the same way are listed once.  They are related by an
@@ -523,6 +1053,8 @@ def chains(source: LieType, target: LieType, max_steps: int = 4) -> list[Embeddi
 
     Each result is the composite embedding; its ``label`` records the path.
     Only the subalgebras of :func:`maximal_subalgebras` are used as steps.
+    New code should prefer :func:`explore`, which retains distinct routes,
+    selects one route without enumerating all of them, and displays coverage.
     """
     found: list[Embedding] = []
     seen: set[tuple[object, tuple[Row, ...]]] = set()
@@ -548,6 +1080,668 @@ def chains(source: LieType, target: LieType, max_steps: int = 4) -> list[Embeddi
 
     descend(None, source, max_steps)
     return found
+
+
+@dataclass(frozen=True)
+class CatalogCoverage:
+    """What the automatic maximal-subalgebra catalog claims to cover."""
+
+    complete: bool
+    scope: str
+    summary: str
+    partial: tuple[str, ...] = ()
+    separate_projects: tuple[str, ...] = (
+        "real representation types and invariant reality structures",
+        "non-E8 noncompact real-form compatibility tables",
+        "disconnected groups",
+        "finite subgroups",
+    )
+
+    def show(self) -> str:
+        """Render the coverage claim and its independent boundaries."""
+        state = "complete" if self.complete else "partial"
+        lines = [f"Coverage: {state}: {self.summary}"]
+        if self.partial:
+            lines.append("Partial: " + "; ".join(self.partial))
+        if self.separate_projects:
+            lines.append("Separate projects: " + "; ".join(self.separate_projects))
+        return "\n".join(lines)
+
+
+_REAL_FORM_SOURCE = (
+    "de Graaf and Marrani, J. Phys. A 53 (2020) 155203, doi:10.1088/1751-8121/ab7c8c"
+)
+
+
+# Tables 133 and 134 of de Graaf--Marrani. Direct-sum factors are written in
+# the same order as the target LieType in this module, rather than the order
+# used in the paper. An absent row in one of these complete E8 tables is a
+# negative compatibility result, not missing local data.
+_E8_REAL_FORM_ROWS: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
+    "e8(8)": {
+        "E8.extended.node4.A4+A4": (
+            (
+                "su(5) + su(1,4)",
+                "su(1,4) + su(1,4)",
+                "su(2,3) + su(2,3)",
+                "sl(5,R) + sl(5,R)",
+            ),
+            "R",
+        ),
+        "E8.extended.node0.D8": (("so(16)", "so(8,8)", "so*(16)"), "R"),
+        "E8.extended.node1.A8": (("su(1,8)", "su(4,5)", "sl(9,R)"), "R"),
+        "E8.extended.node6.E6+A2": (
+            (
+                "e6(6) + sl(3,R)",
+                "e6(-14) + su(3)",
+                "e6(2) + su(1,2)",
+            ),
+            "R",
+        ),
+        "E8.extended.node7.E7+A1": (
+            ("e7(-5) + su(2)", "e7(7) + sl(2,R)"),
+            "R",
+        ),
+        "E8.B2": (("so(2,3)", "so(4,1)"), "S"),
+        "E8.A2+A1": (
+            (
+                "su(1,2) + su(2)",
+                "su(3) + sl(2,R)",
+                "su(1,2) + sl(2,R)",
+                "sl(3,R) + sl(2,R)",
+            ),
+            "S",
+        ),
+        "E8.F4+G2": (("f4(-20) + g2", "f4(4) + g2(2)"), "S"),
+        "E8.A1.v": (("sl(2,R)",), "S"),
+        "E8.A1.vi": (("sl(2,R)",), "S"),
+        "E8.A1.vii": (("sl(2,R)",), "S"),
+    },
+    "e8(-24)": {
+        "E8.extended.node4.A4+A4": (
+            ("su(1,4) + su(2,3)", "su(5) + su(2,3)"),
+            "R",
+        ),
+        "E8.extended.node0.D8": (("so(4,12)", "so*(16)"), "R"),
+        "E8.extended.node1.A8": (("su(3,6)", "su(2,7)"), "R"),
+        "E8.extended.node6.E6+A2": (
+            (
+                "e6(2) + su(3)",
+                "e6(-14) + su(1,2)",
+                "e6 + su(1,2)",
+                "e6(-26) + sl(3,R)",
+            ),
+            "R",
+        ),
+        "E8.extended.node7.E7+A1": (
+            (
+                "e7(-5) + su(2)",
+                "e7 + su(2)",
+                "e7(-25) + sl(2,R)",
+            ),
+            "R",
+        ),
+        "E8.A2+A1": (("sl(3,R) + su(2)",), "S"),
+        "E8.F4+G2": (
+            ("f4(4) + g2", "f4 + g2(2)", "f4(-20) + g2(2)"),
+            "S",
+        ),
+    },
+}
+
+
+_COMPACT_EXCEPTIONAL_ALIASES = {
+    "g2(-14)": "g2",
+    "f4(-52)": "f4",
+    "e6(-78)": "e6",
+    "e7(-133)": "e7",
+    "e8(-248)": "e8",
+}
+
+
+def _normalize_real_form(name: str) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise EasyError("real-form", "a real-form name must be nonempty text")
+    normalized = name.replace(" ", "").lower()
+    return _COMPACT_EXCEPTIONAL_ALIASES.get(normalized, normalized)
+
+
+def _compact_real_form(target: LieType) -> str:
+    parts: list[str] = []
+    for family, rank in target.factors:
+        if family == "A":
+            parts.append(f"su({rank + 1})")
+        elif family == "B":
+            parts.append(f"so({2 * rank + 1})")
+        elif family == "C":
+            parts.append(f"sp({rank})")
+        elif family == "D":
+            parts.append(f"so({2 * rank})")
+        else:
+            parts.append(f"{family.lower()}{rank}")
+    parts.extend("u(1)" for _ in range(target.abelian))
+    return " + ".join(parts)
+
+
+def _source_real_forms(source: LieType) -> tuple[str, ...]:
+    if not source.is_simple:
+        return ()
+    family, rank = source.factors[0]
+    forms = {
+        _normalize_real_form(name)
+        for names in ls._real_forms(family, rank).values()
+        for name in names
+    }
+    return tuple(sorted(forms))
+
+
+@dataclass(frozen=True)
+class RealFormCompatibility:
+    """Existence status for a real form of one catalogued complex embedding.
+
+    The representation branching remains a restriction of complex characters.
+    ``target_forms`` records the real subalgebras that are certified to realize
+    that complex embedding; it does not attach reality structures to modules.
+    """
+
+    source_form: str
+    embedding: Embedding
+    status: str
+    target_forms: tuple[str, ...]
+    regularity: str | None
+    evidence: str
+
+    @property
+    def compatible(self) -> bool:
+        return self.status == "compatible"
+
+    def allows(self, target_form: str) -> bool:
+        """Say whether the certified row contains ``target_form``."""
+        wanted = _normalize_real_form(target_form)
+        return any(_normalize_real_form(value) == wanted for value in self.target_forms)
+
+    def branch(self, highest: Sequence[Number]) -> Character:
+        """Delegate to the exact complex-character branching calculation."""
+        if not self.compatible:
+            raise EasyError(
+                "real-form",
+                f"{self.embedding.identifier} is {self.status} for {self.source_form}",
+            )
+        return self.embedding.branch(highest)
+
+    def show(self, highest: Sequence[Number] | None = None) -> str:
+        """Render compatibility and, optionally, the complex branching."""
+        if self.compatible:
+            forms = " | ".join(self.target_forms)
+            line = f"{self.source_form} > {forms} [{self.embedding.identifier}]"
+        elif self.status == "incompatible":
+            line = (
+                f"{self.source_form} -/-> {self.embedding.target.name} "
+                f"[{self.embedding.identifier}] incompatible: no real form occurs "
+                "in the complete source table"
+            )
+        else:
+            line = (
+                f"{self.source_form} ?-> {self.embedding.target.name} "
+                f"[{self.embedding.identifier}] unresolved: no certified local table"
+            )
+        if highest is not None and self.compatible:
+            line += "\n    complex branching: " + self.embedding.show(highest)
+        return line
+
+
+class RealFormExplorer:
+    """Inspect real forms compatible with catalogued complex embeddings."""
+
+    def __init__(self, explorer: BranchingExplorer, source_form: str) -> None:
+        if not explorer.source.is_simple:
+            raise EasyError(
+                "real-form",
+                "real-form exploration currently needs a simple source type",
+            )
+        normalized = _normalize_real_form(source_form)
+        if normalized not in _source_real_forms(explorer.source):
+            raise EasyError(
+                "real-form",
+                f"{source_form!r} is not a recognized real form of "
+                f"{explorer.source.name}",
+            )
+        self.explorer = explorer
+        self.source_form = normalized
+
+    @property
+    def coverage(self) -> CatalogCoverage:
+        """Describe whether absence from this compatibility table is decisive."""
+        if self.source_form in _E8_REAL_FORM_ROWS or self.source_form == "e8":
+            return CatalogCoverage(
+                True,
+                "real forms of catalogued maximal complex E8 embeddings",
+                "complete existence table for the selected E8 real form",
+                separate_projects=(
+                    "real representation types and invariant reality structures",
+                    "real conjugacy classes within one compatible form",
+                    "disconnected groups",
+                    "finite subgroups",
+                ),
+            )
+        compact = self.source_form == _compact_real_form(self.explorer.source)
+        if compact:
+            return CatalogCoverage(
+                True,
+                "compact real forms of catalogued complex embeddings",
+                "every catalogued complex embedding has its compact real form",
+                separate_projects=(
+                    "real representation types and invariant reality structures",
+                    "disconnected groups",
+                    "finite subgroups",
+                ),
+            )
+        return CatalogCoverage(
+            False,
+            "real-form compatibility",
+            "the selected noncompact source is not yet in the local certified table",
+            ("source-locked compatibility rows for this noncompact real form",),
+            (
+                "real representation types and invariant reality structures",
+                "real conjugacy classes within one compatible form",
+                "disconnected groups",
+                "finite subgroups",
+            ),
+        )
+
+    def compatibility(self, embedding_identifier: str) -> RealFormCompatibility:
+        """Return the compatibility record for one complex embedding."""
+        try:
+            embedding = next(
+                step
+                for step in self.explorer.maximal()
+                if step.identifier == embedding_identifier
+            )
+        except StopIteration as exc:
+            raise EasyError(
+                "real-form",
+                f"unknown embedding identifier {embedding_identifier!r} for "
+                f"{self.explorer.source.name}",
+            ) from exc
+        rows = _E8_REAL_FORM_ROWS.get(self.source_form)
+        if rows is not None:
+            found = rows.get(embedding.identifier)
+            if found is None:
+                return RealFormCompatibility(
+                    self.source_form,
+                    embedding,
+                    "incompatible",
+                    (),
+                    None,
+                    _REAL_FORM_SOURCE,
+                )
+            target_forms, regularity = found
+            return RealFormCompatibility(
+                self.source_form,
+                embedding,
+                "compatible",
+                target_forms,
+                regularity,
+                _REAL_FORM_SOURCE,
+            )
+        if self.source_form == _compact_real_form(self.explorer.source):
+            return RealFormCompatibility(
+                self.source_form,
+                embedding,
+                "compatible",
+                (_compact_real_form(embedding.target),),
+                embedding.kind,
+                "compact-form compatibility theorem",
+            )
+        return RealFormCompatibility(
+            self.source_form,
+            embedding,
+            "unresolved",
+            (),
+            None,
+            "no certified local table",
+        )
+
+    def maximal(
+        self,
+        *,
+        target_form: str | None = None,
+        include_incompatible: bool = False,
+    ) -> tuple[RealFormCompatibility, ...]:
+        """Return compatible one-step rows, optionally including negative rows."""
+        rows = tuple(
+            self.compatibility(step.identifier) for step in self.explorer.maximal()
+        )
+        if target_form is not None:
+            return tuple(row for row in rows if row.allows(target_form))
+        if include_incompatible:
+            return rows
+        return tuple(row for row in rows if row.compatible)
+
+    def show(
+        self,
+        highest: Sequence[Number] | None = None,
+        *,
+        include_incompatible: bool = False,
+    ) -> str:
+        """Render the compatible real forms and the evidence boundary."""
+        lines = [
+            f"Real-form compatibility for {self.source_form} in "
+            f"{self.explorer.source.name}"
+        ]
+        lines.extend(
+            row.show(highest)
+            for row in self.maximal(include_incompatible=include_incompatible)
+        )
+        lines.extend(self.coverage.show().splitlines())
+        return "\n".join(lines)
+
+
+class BranchingPath:
+    """One explicit sequence of maximal embeddings."""
+
+    def __init__(self, steps: Sequence[Embedding]) -> None:
+        if not steps:
+            raise EasyError("path", "a branching path needs at least one step")
+        for left, right in pairwise(steps):
+            if left.target != right.source:
+                raise EasyError("path", "consecutive branching steps do not meet")
+        self.steps = tuple(steps)
+
+    @property
+    def source(self) -> LieType:
+        return self.steps[0].source
+
+    @property
+    def target(self) -> LieType:
+        return self.steps[-1].target
+
+    @property
+    def identifier(self) -> str:
+        return "/".join(step.identifier for step in self.steps)
+
+    @property
+    def types(self) -> tuple[str, ...]:
+        return (self.source.name, *(step.target.name for step in self.steps))
+
+    @property
+    def label(self) -> str:
+        return " > ".join(self.types)
+
+    @property
+    def embedding(self) -> Embedding:
+        first = self.steps[0]
+        result = Embedding(
+            first.source,
+            first.target,
+            first.projection,
+            first.label,
+            identifier=first.identifier,
+            kind=first.kind,
+            conjugacy_class=first.conjugacy_class,
+        )
+        for step in self.steps[1:]:
+            result = result.then(step)
+        result.label = self.label
+        result.identifier = self.identifier
+        return result
+
+    def branch(self, highest: Sequence[Number]) -> Character:
+        """Branch a representation through this exact sequence."""
+        return self.embedding.branch(highest)
+
+    def show(self, highest: Sequence[Number]) -> str:
+        """Show the endpoint branching through this exact sequence."""
+        return self.embedding.show(highest)
+
+    def diagram(self, *, style: str = "ascii") -> str:
+        """Return this path as a small vertical diagram.
+
+        ASCII is the default because it prints in a stock Windows terminal.
+        Pass ``style="unicode"`` for box-drawing characters.
+        """
+        if style not in ("ascii", "unicode"):
+            raise EasyError("style", "style must be 'ascii' or 'unicode'")
+        connector = "`- " if style == "ascii" else "└─ "
+        lines = [self.types[0]]
+        for index, (name, step) in enumerate(
+            zip(self.types[1:], self.steps, strict=True), start=1
+        ):
+            lines.append(f"{'   ' * (index - 1)}{connector}{name} [{step.identifier}]")
+        return "\n".join(lines)
+
+    def _signature(self) -> tuple[object, ...]:
+        return (
+            self.identifier,
+            tuple(step.projection for step in self.steps),
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, BranchingPath):
+            return NotImplemented
+        return self._signature() == other._signature()
+
+    def __hash__(self) -> int:
+        return hash(self._signature())
+
+    def __repr__(self) -> str:
+        return f"BranchingPath({self.label})"
+
+
+@dataclass(frozen=True)
+class BranchingComparison:
+    """Endpoint branchings obtained along several catalogued paths."""
+
+    paths: tuple[BranchingPath, ...]
+    outcomes: tuple[tuple[tuple[Weight, int], ...], ...]
+
+    @property
+    def all_equal(self) -> bool:
+        """Say whether every path gives the same endpoint character."""
+        return len(set(self.outcomes)) <= 1
+
+    def show(self) -> str:
+        """Group path numbers by equal endpoint branching."""
+        groups: dict[tuple[tuple[Weight, int], ...], list[int]] = {}
+        for number, outcome in enumerate(self.outcomes, start=1):
+            groups.setdefault(outcome, []).append(number)
+        lines = [f"{len(self.paths)} paths, {len(groups)} distinct endpoint branchings"]
+        for number, (outcome, path_numbers) in enumerate(groups.items(), start=1):
+            content = dict(outcome)
+            rendered = self.paths[0].target.show(content)
+            paths = ", ".join(str(value) for value in path_numbers)
+            lines.append(f"[{number}] paths {paths}: {rendered}")
+        return "\n".join(lines)
+
+
+_COMPLETE_EXCEPTIONAL = frozenset({"G2", "F4", "E6", "E7", "E8"})
+
+
+def catalog_coverage(source: LieType) -> CatalogCoverage:
+    """Describe the honest completeness boundary of automatic exploration."""
+    if (
+        not source.abelian
+        and len(source.factors) == 1
+        and f"{source.factors[0][0]}{source.factors[0][1]}" in _COMPLETE_EXCEPTIONAL
+    ):
+        return CatalogCoverage(
+            True,
+            "complex exceptional one-step catalog",
+            "complete for maximal connected reductive exceptional embeddings; "
+            "deeper paths can enter the classical rank-fifteen benchmark or "
+            "the generated higher-rank families",
+            (
+                "deeper paths after they enter a classical source use the "
+                "classical benchmark and generated-family catalog",
+            ),
+        )
+    return CatalogCoverage(
+        False,
+        "complex classical and reductive catalog",
+        "regular, Levi, defining-form, square, tensor-product, and direct-sum "
+        "families are generated without a rank table; abnormal special "
+        "irreducible embeddings reproduce the published catalog through "
+        "ambient rank fifteen",
+        (
+            "automatic Weyl-dimension enumeration of isolated simple "
+            "irreducible embeddings above rank fifteen",
+        ),
+    )
+
+
+class BranchingExplorer:
+    """Discover, select, display, and compare catalogued branching paths."""
+
+    def __init__(self, source: LieType) -> None:
+        self.source = source
+
+    @property
+    def coverage(self) -> CatalogCoverage:
+        return catalog_coverage(self.source)
+
+    def maximal(self) -> tuple[Embedding, ...]:
+        """Return the one-step choices from the source."""
+        return tuple(maximal_subalgebras(self.source))
+
+    def real_form(self, source_form: str) -> RealFormExplorer:
+        """Inspect real forms compatible with this complex branching catalog."""
+        return RealFormExplorer(self, source_form)
+
+    def paths(
+        self,
+        target: str | LieType,
+        *,
+        max_steps: int = 4,
+        mode: str = "all",
+    ) -> tuple[BranchingPath, ...]:
+        """Return every path or only the first deterministic shortest path."""
+        if mode not in ("all", "first"):
+            raise EasyError("mode", "mode must be 'all' or 'first'")
+        if type(max_steps) is not int or max_steps < 1:
+            raise EasyError("path", "max_steps must be a positive integer")
+        destination = lie_type(target) if isinstance(target, str) else target
+        found: list[BranchingPath] = []
+        frontier: list[tuple[LieType, tuple[Embedding, ...]]] = [(self.source, ())]
+        for _depth in range(max_steps):
+            following: list[tuple[LieType, tuple[Embedding, ...]]] = []
+            for here, selected in frontier:
+                for step in maximal_subalgebras(here):
+                    steps = (*selected, step)
+                    if step.target.key == destination.key:
+                        path = BranchingPath(steps)
+                        if mode == "first":
+                            return (path,)
+                        found.append(path)
+                        continue
+                    if (
+                        step.target.rank >= destination.rank
+                        and step.target.algebra_dimension
+                        > destination.algebra_dimension
+                    ):
+                        following.append((step.target, steps))
+            frontier = following
+            if not frontier:
+                break
+        found.sort(key=lambda path: (len(path.steps), path.identifier))
+        return tuple(found)
+
+    def path(
+        self,
+        target: str | LieType,
+        *,
+        max_steps: int = 4,
+        index: int = 0,
+    ) -> BranchingPath:
+        """Choose one path by its deterministic zero-based index."""
+        found = self.paths(target, max_steps=max_steps)
+        destination = target if isinstance(target, str) else target.name
+        if not found:
+            raise EasyError(
+                "path",
+                f"no catalogued path from {self.source.name} to {destination} "
+                f"within {max_steps} steps",
+            )
+        if type(index) is not int or not 0 <= index < len(found):
+            raise EasyError(
+                "path", f"path index must be between 0 and {len(found) - 1}"
+            )
+        return found[index]
+
+    def tree(self, *, max_depth: int = 2, style: str = "ascii") -> str:
+        """Show the catalog as a deterministic tree.
+
+        ASCII is the portable default. Pass ``style="unicode"`` for
+        box-drawing characters.
+        """
+        if type(max_depth) is not int or max_depth < 1:
+            raise EasyError("path", "max_depth must be a positive integer")
+        if style not in ("ascii", "unicode"):
+            raise EasyError("style", "style must be 'ascii' or 'unicode'")
+        lines = [self.source.name]
+
+        def add(here: LieType, depth: int, prefix: str) -> None:
+            children = maximal_subalgebras(here)
+            for index, step in enumerate(children):
+                last = index == len(children) - 1
+                if style == "ascii":
+                    connector = "`- " if last else "|- "
+                    continuation = "   " if last else "|  "
+                else:
+                    connector = "└─ " if last else "├─ "
+                    continuation = "   " if last else "│  "
+                lines.append(
+                    f"{prefix}{connector}{step.target.name} [{step.identifier}]"
+                )
+                if depth > 1:
+                    add(step.target, depth - 1, prefix + continuation)
+
+        add(self.source, max_depth, "")
+        return "\n".join(lines)
+
+    def show_paths(
+        self,
+        target: str | LieType,
+        highest: Sequence[Number] | None = None,
+        *,
+        max_steps: int = 4,
+    ) -> str:
+        """Show numbered paths, optionally with the endpoint branching."""
+        destination = lie_type(target) if isinstance(target, str) else target
+        found = self.paths(destination, max_steps=max_steps)
+        lines = [
+            f"{len(found)} paths from {self.source.name} to {destination.name} "
+            f"(at most {max_steps} steps)"
+        ]
+        for number, path in enumerate(found, start=1):
+            lines.append(f"[{number}] {path.label} [{path.identifier}]")
+            if highest is not None:
+                lines.append(f"    {path.show(highest)}")
+        lines.extend(self.coverage.show().splitlines())
+        return "\n".join(lines)
+
+    def compare(
+        self,
+        highest: Sequence[Number],
+        target: str | LieType,
+        *,
+        max_steps: int = 4,
+    ) -> BranchingComparison:
+        """Compare endpoint characters along all catalogued paths."""
+        found = self.paths(target, max_steps=max_steps)
+        if not found:
+            destination = target if isinstance(target, str) else target.name
+            raise EasyError(
+                "path",
+                f"no catalogued path from {self.source.name} to {destination} "
+                f"within {max_steps} steps",
+            )
+        outcomes = tuple(tuple(sorted(path.branch(highest).items())) for path in found)
+        return BranchingComparison(found, outcomes)
+
+
+def explore(source: str | LieType) -> BranchingExplorer:
+    """Return the friendly branching explorer for a type such as ``"E8"``."""
+    return BranchingExplorer(lie_type(source) if isinstance(source, str) else source)
 
 
 def regular_subalgebras(source: LieType) -> tuple[str, ...]:

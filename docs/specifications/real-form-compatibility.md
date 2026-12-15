@@ -1,0 +1,65 @@
+# Real-form compatibility for branching embeddings
+
+Status: E8 compatibility implemented in v0.1.11; compact compatibility is
+generated for every supported simple source.
+
+## Goal
+
+Let a researcher start from a named real form, inspect which real subalgebras
+realize each catalogued complex maximal embedding, distinguish a proved
+negative result from missing local data, and reuse the exact complex branching
+without pretending that it determines a real representation structure.
+
+## Public behavior
+
+1. `ab.explore(T).real_form(name)` validates that `name` is a real form of the
+   simple complex source `T`.
+2. `maximal()` returns the compatible one-step embeddings. Passing
+   `include_incompatible=True` also returns certified negative or unresolved
+   rows.
+3. `compatibility(identifier)` preserves the complex embedding identifier and
+   reports `compatible`, `incompatible`, or `unresolved`.
+4. `target_forms` lists every certified target real form for that complex
+   embedding. `maximal(target_form=...)` filters these rows case-insensitively.
+5. `branch(highest)` delegates to the existing exact complex-character
+   restriction. The result is not relabelled as a decomposition into real,
+   complex, or quaternionic irreducible modules.
+6. Coverage is complete for all eleven catalogued maximal complex embeddings
+   in each of `e8`, `e8(8)`, and `e8(-24)`. In the two noncompact forms the
+   rows reproduce de Graaf--Marrani Tables 133 and 134. An omitted E8 row is
+   therefore reported as incompatible.
+7. For a compact simple source, every catalogued complex embedding has the
+   corresponding compact target real form. Other noncompact sources are
+   labelled unresolved until their source-locked tables are added.
+
+## Acceptance criteria
+
+- E8(8) has a compatible row for every catalogued E8 complex embedding.
+- E8(-24) exposes the two D8 forms, two A8 forms, four E6+A2 forms, three
+  E7+A1 forms, two A4+A4 forms, one A2+A1 form, and three F4+G2 forms.
+- E8(-24) marks B2 and the three maximal A1 classes incompatible rather than
+  silently omitting them.
+- Compact E8 maps every complex target to its compact real form.
+- Invalid ambient real forms and unknown embedding identifiers fail with a
+  typed `EasyError`.
+- The complex branching returned through a compatible row is exactly the
+  existing embedding branching.
+
+## Mathematical boundary
+
+A real form of an embedding means real Lie algebras
+`a subset g` whose complexifications give the selected complex embedding.
+Compatibility is an existence claim. It does not count conjugacy classes
+inside the real group, construct a Cartan involution or explicit real basis,
+or determine Frobenius--Schur type and invariant reality conditions for every
+restricted representation. It also does not enumerate real-maximal
+subalgebras whose complexification is not a maximal complex subalgebra.
+
+## Source
+
+W. A. de Graaf and A. Marrani, *Real forms of embeddings of maximal reductive
+subalgebras of the complex simple Lie algebras of rank up to 8*, Journal of
+Physics A 53 (2020) 155203, DOI 10.1088/1751-8121/ab7c8c. The definition and
+scope are stated in Section 1; the E8(8) and E8(-24) data are Tables 133 and
+134.
+

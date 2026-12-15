@@ -1,11 +1,29 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "AnyAlgebra"
-abstract: "Neutral exact foundations for arbitrary algebraic structures."
+abstract: >-
+  AnyAlgebra is a Python package for exact work with arbitrary algebraic
+  structures: composition algebras such as the octonions, Lie, Jordan and
+  Clifford algebras, and any structure a user defines. It identifies Lie
+  algebras from their structure constants and computes weights, characters,
+  tensor products, maximal subalgebras and branching rules in exact arithmetic.
 type: software
 authors:
   - family-names: "Chester"
     given-names: "David"
-version: "0.1.10"
+version: "0.1.11"
 license: "AGPL-3.0-only"
 repository-code: "https://github.com/davidQuantumGravity/anyalgebra"
+url: "https://github.com/davidQuantumGravity/anyalgebra"
+keywords:
+  - algebra
+  - octonions
+  - nonassociative algebra
+  - Lie algebras
+  - exceptional Lie algebras
+  - representation theory
+  - branching rules
+  - Jordan algebras
+  - Clifford algebras
+  - exact arithmetic
+  - mathematical physics

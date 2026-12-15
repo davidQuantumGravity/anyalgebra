@@ -1,16 +1,30 @@
 # AnyAlgebra current status
 
-**Checked:** 2026-08-30
+**Measurement baseline:** 2026-08-30
+
+**Development note updated:** 2026-11-02
 **Authoritative for:** current implementation, verification, and distribution status
 
 ## Later releases
 
-The source now reports version `0.1.10`. The tags `v0.1.8`, `v0.1.9` and
+The source now reports development version `0.1.11`. The tags `v0.1.8`, `v0.1.9` and
 `v0.1.10` were made on 2026-10-10. Together they add the convenience layer,
 the family modules, the interface work, Lie structure theory, and
-representations with branching, on top of the milestone below; the
-[changelog](../CHANGELOG.md) lists them. The tag marks a source state on
-GitHub. Nothing is published on a package index.
+representations with branching, on top of the milestone below. The untagged
+v0.1.11 work completes the exceptional complex maximal-subalgebra catalog,
+adds interactive branching-path exploration, generates the infinite
+classical square and form-tensor families, and reproduces the abnormal special
+irreducible catalog through ambient rank fifteen. It also adds complete
+real-form compatibility rows for compact E8, E8(8), and E8(-24), plus compact
+target generation for other simple sources; the
+[changelog](../CHANGELOG.md) lists them. From `0.1.11` on, each version tag
+is also published on PyPI (`python -m pip install anyalgebra`) and archived
+on Zenodo with a DOI.
+
+Package versions name what can be installed, and the
+[README](../README.md#version-numbers) states what each kind of release
+promises. Research milestones are named separately, `R1`, `R2`, and so on,
+and are not package versions.
 
 Everything below this section is the record of the 0.1.0 checkpoint and is
 kept as it was measured then.
@@ -37,7 +51,7 @@ tests that audit internal records skipped with an explicit reason.
 
 | Status dimension | Current state | Evidence or meaning |
 |---|---|---|
-| Source version at the checkpoint | `0.1.0` | `src/anyalgebra/_version.py` then; `0.1.10` now |
+| Source version at the checkpoint | `0.1.0` | `src/anyalgebra/_version.py` then; development version `0.1.11` now |
 | Closed source scope | 60 of 60 v0.1 tasks accepted | `V01-060` passed the aggregate readiness gate |
 | Historical v0.0.1 coverage | 14,578/14,578 statements and 4,960/4,960 branches | Frozen 60-file historical ledger remains valid |
 | Current standalone full suite | **2,807 passed, 2 skipped** in 647.05 seconds | Run with AlgMul and research paths deliberately set to nonexistent locations; skips are Windows symlink capability controls |

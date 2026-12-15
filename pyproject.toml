@@ -1,23 +1,54 @@
 [build-system]
-requires = ["hatchling>=1.27,<2"]
+requires = ["hatchling>=1.27,<2", "hatch-fancy-pypi-readme>=24.1,<26"]
 build-backend = "hatchling.build"
 
 [project]
 name = "anyalgebra"
-description = "Neutral exact foundations for arbitrary algebraic structures."
-readme = "README.md"
+description = "Exact arithmetic for arbitrary algebraic structures: octonions, Lie algebras, representations and branching rules."
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 dependencies = []
+authors = [{ name = "David Chester" }]
+keywords = [
+    "algebra",
+    "octonions",
+    "nonassociative",
+    "lie-algebras",
+    "representation-theory",
+    "branching-rules",
+    "exceptional-lie-algebras",
+    "jordan-algebras",
+    "clifford-algebras",
+    "exact-arithmetic",
+    "mathematical-physics",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Typing :: Typed",
+]
 
 [project.scripts]
 anyalgebra-atlas = "anyalgebra.atlas.cli:main"
 
 [project.urls]
+Homepage = "https://github.com/davidQuantumGravity/anyalgebra"
+Documentation = "https://davidquantumgravity.github.io/anyalgebra/"
 Repository = "https://github.com/davidQuantumGravity/anyalgebra"
 Issues = "https://github.com/davidQuantumGravity/anyalgebra/issues"
+Changelog = "https://github.com/davidQuantumGravity/anyalgebra/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
@@ -44,6 +75,26 @@ exclude = [
     "/dist",
     "*.pyc",
 ]
+
+# PyPI cannot follow the README's relative links and images, so the published
+# description points them at the GitHub repository instead.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="(?!https?://)([^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/davidQuantumGravity/anyalgebra/main/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)]+)\)'
+replacement = '](https://github.com/davidQuantumGravity/anyalgebra/blob/main/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'href="(?!https?://|#)([^"]+)"'
+replacement = 'href="https://github.com/davidQuantumGravity/anyalgebra/blob/main/\1"'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/anyalgebra"]

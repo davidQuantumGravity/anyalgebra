@@ -1,0 +1,179 @@
+# Documentation website, built by .github/workflows/docs.yml and published at
+# https://davidquantumgravity.github.io/anyalgebra/
+#
+# Build locally:
+#   python -m pip install -r docs/requirements.txt
+#   mkdocs build --strict        # or: mkdocs serve
+#
+# Only the pages listed in "nav" are part of the website.  Any other document
+# in docs/ is excluded below, so a document must be added to "nav" on purpose.
+site_name: AnyAlgebra
+site_description: Exact arithmetic for arbitrary algebraic structures, in pure Python.
+site_url: https://davidquantumgravity.github.io/anyalgebra/
+repo_url: https://github.com/davidQuantumGravity/anyalgebra
+repo_name: davidQuantumGravity/anyalgebra
+edit_uri: ""
+copyright: AnyAlgebra is licensed under AGPL-3.0-only.
+
+docs_dir: docs
+site_dir: site
+
+hooks:
+  - tools/docs_site_hooks.py
+
+# Everything in docs/ that is not a page of the website, an image, or a file a
+# page links to.  The "!" lines keep those.
+exclude_docs: |
+  *
+  !/index.md
+  !/capabilities.md
+  !/status.md
+  !/api/api-v0.0.md
+  !/api/api-v0.1.md
+  !/api/composition.md
+  !/api/easy.md
+  !/api/families.md
+  !/api/representations.md
+  !/api/v0.0-quickstart.md
+  !/guides/finite-algebra-census.md
+  !/guides/mathematical-test-manual.md
+  !/guides/quaternions-and-octonions.md
+  !/guides/split-composition-controls.md
+  !/reference/*.md
+  !/specifications/v0.0-spec.md
+  !/specifications/v0.1-capability-matrix.md
+  !/specifications/v0.1-census-spec.md
+  !/specifications/complex-branching-explorer.md
+  !/specifications/classical-irreducible-embeddings.md
+  !/specifications/real-form-compatibility.md
+  !/specifications/representation-evidence.md
+  !/architecture/architecture-decisions/*.md
+  !/conventions/conventions-v0.0.md
+  !/evidence/evidence-model.md
+  !/testing/testing-strategy.md
+  !/testing/v0.1-work-bounds.md
+  !/legacy/algmul-parity.md
+  !/legacy/generated/algmul-evaluated-surface.json
+  !/legacy/scripts/audit-algmul.wls
+  !/assets/*.svg
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - What can it do?: capabilities.md
+      - Current status: status.md
+      - Kernel quickstart: api/v0.0-quickstart.md
+  - Guides:
+      - Quaternions and octonions: guides/quaternions-and-octonions.md
+      - Finite algebra census and atlas: guides/finite-algebra-census.md
+      - Split-composition controls: guides/split-composition-controls.md
+      - The mathematical tests: guides/mathematical-test-manual.md
+  - API:
+      - Convenience layer (easy): api/easy.md
+      - Composition algebras: api/composition.md
+      - Algebra families: api/families.md
+      - Representations and branching: api/representations.md
+      - v0.1 API contract: api/api-v0.1.md
+      - v0.0 API: api/api-v0.0.md
+  - API reference:
+      - anyalgebra.easy: reference/easy.md
+      - anyalgebra.weights: reference/weights.md
+      - anyalgebra.branching: reference/branching.md
+      - anyalgebra.lie_structure: reference/lie_structure.md
+  - Design:
+      - Architecture decisions:
+          - Overview: architecture/architecture-decisions/README.md
+          - ADR-0001 Parent and element semantics: architecture/architecture-decisions/ADR-0001-parent-element-semantics.md
+          - ADR-0002 Equality and hashing: architecture/architecture-decisions/ADR-0002-equality-and-hashing.md
+          - ADR-0003 Domain and coercion policy: architecture/architecture-decisions/ADR-0003-coercion-policy.md
+          - ADR-0004 Partiality and outcomes: architecture/architecture-decisions/ADR-0004-partiality-and-outcomes.md
+          - ADR-0005 Immutability and caching: architecture/architecture-decisions/ADR-0005-immutability-and-caching.md
+          - ADR-0006 Evidence and provenance: architecture/architecture-decisions/ADR-0006-evidence-and-provenance.md
+          - ADR-0007 Serialization: architecture/architecture-decisions/ADR-0007-serialization.md
+          - ADR-0008 Backend boundaries: architecture/architecture-decisions/ADR-0008-backend-boundaries.md
+      - Conventions: conventions/conventions-v0.0.md
+      - Evidence model: evidence/evidence-model.md
+  - Specifications:
+      - v0.0 specification: specifications/v0.0-spec.md
+      - v0.1 census contract: specifications/v0.1-census-spec.md
+      - v0.1 capability matrix: specifications/v0.1-capability-matrix.md
+      - Branching explorer: specifications/complex-branching-explorer.md
+      - Classical irreducible embeddings: specifications/classical-irreducible-embeddings.md
+      - Real-form compatibility: specifications/real-form-compatibility.md
+      - Representation evidence: specifications/representation-evidence.md
+  - Testing:
+      - Testing strategy: testing/testing-strategy.md
+      - v0.1 work bounds: testing/v0.1-work-bounds.md
+  - AlgMul parity: legacy/algmul-parity.md
+
+theme:
+  name: material
+  logo: assets/wordmark.svg
+  favicon: assets/fano-plane.svg
+  features:
+    - content.code.copy
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - search.suggest
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: purple
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: purple
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: sphinx
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: true
+            show_symbol_type_heading: true
+            members_order: source
+            filters: ["!^_"]
+            merge_init_into_class: true
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn

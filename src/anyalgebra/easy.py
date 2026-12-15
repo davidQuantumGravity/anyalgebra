@@ -1583,8 +1583,8 @@ _CATALOG: Final = (
         "representations, characters, products",
     ),
     (
-        "ab.maximal_subalgebras(T), ab.chains(S, T)",
-        "subalgebras, branching rules, chains",
+        "ab.explore(T), ab.maximal_subalgebras(T)",
+        "branching trees, paths, comparisons",
     ),
     ("ac.clifford(p, q, r), ac.grassmann(n)", "Clifford and exterior algebras"),
     ("ac.gamma_matrices(p, q)", "exact gamma matrices in any signature"),

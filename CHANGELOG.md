@@ -2,7 +2,54 @@
 
 ## Unreleased
 
-Nothing yet.
+- Completed the maximal connected reductive subalgebra catalog for every
+  exceptional complex Lie algebra, including the three distinct maximal
+  `A1` embeddings of `E8`, with stable identifiers and dimension- and
+  index-checked adjoint branchings.
+- Added `ab.explore(T)` for a readable maximal-subalgebra tree, deterministic
+  one-path selection, bounded all-path search, path diagrams, endpoint
+  branching, and comparison of results along different chains. Its output
+  reports whether the relevant catalog is complete or partial.
+- Extended the classical automatic catalog with linear tensor-product
+  embeddings, odd-orthogonal direct sums, parameterized symmetric-square,
+  exterior-square, orthogonal-tensor, symplectic-tensor, and mixed
+  orthogonal-symplectic families. Added the abnormal simple irreducible cases
+  needed to reproduce the published catalog through ambient rank fifteen,
+  including the `E8 > D8 > B4` spin path. General Weyl-dimension enumeration
+  above rank fifteen remains an explicit partial boundary.
+- Made explorer coverage machine-readable and explicit about the independent
+  real-form, disconnected-group, and finite-subgroup projects.
+- Added `explore(T).real_form(name)` with complete compatibility rows for the
+  compact, split, and `E8(-24)` forms of E8, compact-form generation for other
+  simple sources, target-form filtering, explicit negative rows, and honest
+  unresolved status outside the source-locked tables.
+- Added a portable ASCII display style by default, with optional Unicode box
+  drawing, so branching trees print in an ordinary Windows terminal.
+- Prepared the first package-index release: `python -m pip install anyalgebra`.
+  Pushing a version tag now builds the package once, creates the GitHub
+  release (which Zenodo archives with a DOI) and uploads the same files to
+  PyPI by trusted publishing. Added authors, keywords, classifiers and links
+  to the package metadata, and the PyPI description now links back to
+  GitHub for every relative link and image in the README.
+- Added a documentation website, built with MkDocs and published to GitHub
+  Pages by a new workflow, with generated reference pages for the
+  convenience layer, weights, branching and Lie structure modules.
+- Added `anyalgebra.representation_evidence`: `certify_branching`,
+  `certify_tensor` and `certify_identification` return the usual result
+  together with a JSON evidence record (the statement, direct exact checks,
+  and a sealed receipt), and `replay(record)` recomputes and rechecks it.
+  Existing return types are unchanged.
+- Added five notebooks, stored with their outputs and runnable in Google
+  Colab: octonions, your own structure, identifying a Lie algebra,
+  representations of E6, and a chain of subalgebras to the Standard Model.
+  A test re-runs them and compares every printed output.
+- Research milestones are now named `R1`, `R2`, ... instead of `v0.2`,
+  `v0.3`, ..., so they cannot be mistaken for package versions. The README
+  states the versioning policy: `0.1.x` patches add features and fixes,
+  `0.2.0` follows once `anyalgebra.easy` and the family modules are declared
+  stable, and after that only a minor release may break working code.
+- Moved the four longest explorer checks (about 70 seconds) to the slow lane.
+- Set the development version to `0.1.11`.
 
 ## 0.1.10 - 2026-10-10
 
