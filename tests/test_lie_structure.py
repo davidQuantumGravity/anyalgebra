@@ -249,3 +249,12 @@ def test_real_form_tables() -> None:
     assert ls.real_forms("B", 4, 100) == ()
     with pytest.raises(EasyError):
         ls.real_forms("Z", 3, 0)
+
+
+def test_roots_print_as_plain_rationals() -> None:
+    found = ls.root_decomposition(al.su(3))
+    assert repr(found.roots) == (
+        "((2, 0), (1, 3/2), (1, -3/2), (-1, 3/2), (-1, -3/2), (-2, 0))"
+    )
+    assert repr(found.simple) == "((1, 3/2), (1, -3/2))"
+    assert found.vectors[(Fraction(2), Fraction(0))] == found.vectors[found.roots[0]]

@@ -23,7 +23,10 @@ derivation, and fingerprint solvers apply directly.
 
 A table maps a pair of labels to a product: a label (`"z"`), a signed label
 (`"-z"`), `0`, or a mapping from labels to coefficients. A pair that is left
-out has product zero.
+out has product zero, except for the unit: when `unit` names a basis label
+(`"1"` by default), the products `1*x = x*1 = x` that the table omits are
+filled in, and a table that gives one of them differently is an error with
+code `unit`. Pass `unit=None` when a label `"1"` is not meant as the unit.
 
 ```python
 cross = aa.algebra(

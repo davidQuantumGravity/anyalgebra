@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+from typing import TYPE_CHECKING
 
 from anyalgebra.core.errors import AnyAlgebraError
 from anyalgebra.core.parents import SemanticHash
@@ -19,6 +20,8 @@ from .filtering import compile_constraint_filter
 from .reference import ReferenceEnumeration
 from .spec import CensusSpec
 
+if TYPE_CHECKING:
+    from anyalgebra.easy import Magma
 
 _SCHEMA_VERSION = 1
 
@@ -84,6 +87,12 @@ class OrbitMember:
             object.__setattr__(value, field, item)
         return value
 
+    def __repr__(self) -> str:
+        return (
+            f"OrbitMember(candidate_index={self.candidate_index}, "
+            f"outputs={self.outputs})"
+        )
+
     def __eq__(self, other: object) -> bool:
         return type(other) is OrbitMember and (
             self.candidate_index,
@@ -147,6 +156,22 @@ class CanonicalOrbit:
         ):
             object.__setattr__(value, field, item)
         return value
+
+    def magma(self, *, name: str = "M", symbol: str = "*") -> Magma:
+        """Return the representative table as an :class:`anyalgebra.easy.Magma`.
+
+        The elements are ``0, 1, ..., n - 1``.  Only binary tables qualify.
+        """
+        from .magmas import from_outputs
+
+        return from_outputs(self.representative_outputs, name=name, symbol=symbol)
+
+    def __repr__(self) -> str:
+        return (
+            f"CanonicalOrbit(representative_outputs={self.representative_outputs}, "
+            f"full_orbit_size={self.full_orbit_size}, "
+            f"accepted_member_count={self.accepted_member_count})"
+        )
 
     def __eq__(self, other: object) -> bool:
         return type(other) is CanonicalOrbit and (

@@ -31,6 +31,7 @@ from anyalgebra.easy import Algebra, EasyError
 from anyalgebra.lie import LieAlgebra, generated_by
 
 Operator = tuple[tuple[Fraction, ...], ...]
+SparseTable = list[list[list[tuple[int, Fraction]]]]
 
 
 def antihermitian_traceless(source: Algebra, size: int) -> tuple[am.Mat, ...]:
@@ -76,20 +77,95 @@ def column_action(matrix: am.Mat) -> Operator:
 
 def hermitian_action(matrix: am.Mat) -> Operator:
     """Return the rational matrix of ``X -> M X + X M^dagger`` on Hermitian matrices."""
+    source = matrix.algebra
+    return _hermitian_action(matrix, _hermitian_entries(source, matrix.rows))
+
+
+def _hermitian_entries(
+    source: Algebra, size: int
+) -> tuple[SparseTable, list[list[list[tuple[Fraction, ...]]]]]:
+    return _sparse_constants(source), [
+        _entries(basis) for basis in am.hermitian_basis(source, size)
+    ]
+
+
+def _hermitian_action(
+    matrix: am.Mat,
+    data: tuple[SparseTable, list[list[list[tuple[Fraction, ...]]]]],
+) -> Operator:
     source, size = matrix.algebra, matrix.rows
     unit = source.unit_index
     if unit is None:
         raise EasyError("unit", f"{source.name} declares no unit")
-    adjoint = matrix.dagger()
+    # The products run on coordinate vectors with the cached structure
+    # constants: the same bilinear product as Element arithmetic, but without
+    # its per-product overhead, which dominated building sl(3, O).
+    table, bases = data
+    left = _entries(matrix)
+    right = _entries(matrix.dagger())
     columns = []
-    for basis in am.hermitian_basis(source, size):
-        image = matrix @ basis + basis @ adjoint
-        vector = [image[i, i].vector[unit] for i in range(size)]
+    for middle in bases:
+        image = [
+            [
+                _vector_sum(
+                    [
+                        *(_times(left[i][k], middle[k][j], table) for k in range(size)),
+                        *(
+                            _times(middle[i][k], right[k][j], table)
+                            for k in range(size)
+                        ),
+                    ],
+                    source.rank,
+                )
+                for j in range(size)
+            ]
+            for i in range(size)
+        ]
+        vector = [image[i][i][unit] for i in range(size)]
         for i in range(size):
             for j in range(i + 1, size):
-                vector.extend(image[i, j].vector)
+                vector.extend(image[i][j])
         columns.append(tuple(vector))
     return tuple(zip(*columns, strict=True))
+
+
+def _sparse_constants(source: Algebra) -> SparseTable:
+    """Return the nonzero coordinates of each basis product ``e_a e_b``."""
+    return [
+        [[(c, value) for c, value in enumerate(cell) if value] for cell in row]
+        for row in source.constants()
+    ]
+
+
+def _entries(matrix: am.Mat) -> list[list[tuple[Fraction, ...]]]:
+    return [
+        [matrix[i, j].vector for j in range(matrix.columns)] for i in range(matrix.rows)
+    ]
+
+
+def _times(
+    u: Sequence[Fraction], v: Sequence[Fraction], table: SparseTable
+) -> dict[int, Fraction]:
+    """Multiply two coordinate vectors with a sparse table of structure constants."""
+    found: dict[int, Fraction] = {}
+    for a, x in enumerate(u):
+        if x:
+            row = table[a]
+            for b, y in enumerate(v):
+                if y:
+                    for c, value in row[b]:
+                        found[c] = found.get(c, Fraction(0)) + x * y * value
+    return found
+
+
+def _vector_sum(
+    parts: Sequence[dict[int, Fraction]], rank: int
+) -> tuple[Fraction, ...]:
+    total = [Fraction(0)] * rank
+    for part in parts:
+        for c, value in part.items():
+            total[c] += value
+    return tuple(total)
 
 
 def _operators(
@@ -100,7 +176,8 @@ def _operators(
     if size == 2 or ca.is_associative(source):
         return [column_action(matrix) for matrix in generators]
     if size == 3 and ca.is_alternative(source):
-        return [hermitian_action(matrix) for matrix in generators]
+        data = _hermitian_entries(source, size)
+        return [_hermitian_action(matrix, data) for matrix in generators]
     raise EasyError(
         "unsupported",
         f"no accepted definition for {size}-by-{size} matrices over {source.name}",

@@ -650,6 +650,28 @@ def _product_entries(
     return found
 
 
+def _fill_unit(
+    name: str,
+    unit: str,
+    labels: tuple[str, ...],
+    products: dict[tuple[str, str], dict[str, Fraction]],
+) -> None:
+    """Fill in the omitted products of the unit, and reject contradicting ones."""
+    for label in labels:
+        for pair in ((unit, label), (label, unit)):
+            expected = {label: Fraction(1)}
+            given = products.get(pair)
+            if given is None:
+                products[pair] = expected
+            elif {k: v for k, v in given.items() if v} != expected:
+                raise EasyError(
+                    "unit",
+                    f"{name} declares {unit!r} as its unit, but the table gives "
+                    f"{pair[0]}*{pair[1]} other than {label}; pass unit=None if "
+                    f"{unit!r} is not meant as the unit",
+                )
+
+
 def algebra(
     labels: Sequence[str],
     table: Mapping[tuple[str, str], Product],
@@ -661,7 +683,11 @@ def algebra(
 
     ``table`` maps a pair of labels to their product: a label such as
     ``"z"``, a signed label such as ``"-z"``, ``0``, or a mapping from labels
-    to coefficients.  A pair that is left out has product zero.
+    to coefficients.  A pair that is left out has product zero, except for
+    the unit: when ``unit`` names a basis label (``"1"`` by default), the
+    products ``1*x = x*1 = x`` that the table leaves out are filled in.  A
+    product of the unit that the table gives differently is an error; pass
+    ``unit=None`` for a label ``"1"`` that is not meant as the unit.
     """
     names = tuple(labels)
     if (
@@ -670,13 +696,20 @@ def algebra(
         or any(type(label) is not str or not label for label in names)
     ):
         raise EasyError("table", "the basis labels must be distinct nonempty strings")
-    domain = QQ()
-    module = FreeModule(domain, Basis(names, coefficient_domain=domain))
-    entries = []
+    if unit is not None and unit != _UNIT_LABEL and unit not in names:
+        raise EasyError("unit", f"the unit {unit!r} is not one of the basis labels")
+    products: dict[tuple[str, str], dict[str, Fraction]] = {}
     for pair, value in table.items():
         if len(pair) != 2 or pair[0] not in names or pair[1] not in names:
             raise EasyError("table", f"{pair!r} is not a pair of basis labels")
-        for label, number in _product_entries(names, pair, value).items():
+        products[(pair[0], pair[1])] = _product_entries(names, pair, value)
+    if unit is not None and unit in names:
+        _fill_unit(name, unit, names, products)
+    domain = QQ()
+    module = FreeModule(domain, Basis(names, coefficient_domain=domain))
+    entries = []
+    for pair, found in products.items():
+        for label, number in found.items():
             if number != 0:
                 key = (names.index(pair[0]), names.index(pair[1]), names.index(label))
                 entries.append(

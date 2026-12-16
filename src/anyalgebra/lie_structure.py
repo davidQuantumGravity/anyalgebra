@@ -29,7 +29,14 @@ from itertools import combinations, product
 from math import isqrt
 
 from anyalgebra.easy import EasyError
-from anyalgebra.lie import LieAlgebra, Vector, _Span, cartan_matrix, inertia
+from anyalgebra.lie import (
+    LieAlgebra,
+    Vector,
+    _readable,
+    _Span,
+    cartan_matrix,
+    inertia,
+)
 
 Root = tuple[Fraction, ...]
 Square = tuple[tuple[Fraction, ...], ...]
@@ -410,8 +417,10 @@ class RootDecomposition:
         self.algebra = algebra
         self.torus = tuple(torus)
         self.kinds = tuple(kinds)
-        self.vectors = dict(vectors)
-        self.roots: tuple[Root, ...] = tuple(sorted(vectors, reverse=True))
+        self.vectors: dict[Root, GaussVector] = {
+            _readable(root): vector for root, vector in vectors.items()
+        }
+        self.roots: tuple[Root, ...] = tuple(sorted(self.vectors, reverse=True))
         self._set = set(self.roots)
         self.positive: tuple[Root, ...] = tuple(
             root for root in self.roots if next(v for v in root if v) > 0

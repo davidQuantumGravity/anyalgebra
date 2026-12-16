@@ -255,3 +255,29 @@ def test_rejections() -> None:
         with pytest.raises(EasyError) as caught:
             call()
         assert caught.value.code == code
+
+
+def test_weights_print_as_plain_rationals() -> None:
+    E6 = aw.lie_type("E6")
+    adjoint = E6.highest_root()
+    assert repr(adjoint) == "(0, 1, 0, 0, 0, 0)"
+    assert repr(E6.dominant_character(adjoint)) == (
+        "{(0, 1, 0, 0, 0, 0): 1, (0, 0, 0, 0, 0, 0): 6}"
+    )
+    first = (1, 0, 0, 0, 0, 0)
+    for found in (
+        E6.character(first),
+        E6.tensor(first, first),
+        E6.symmetric_power(first, 2),
+        E6.decompose(E6.character(first)),
+    ):
+        assert all(repr(weight).startswith("(") for weight in found)
+        assert "Fraction" not in repr(found)
+    assert repr(E6.dual(first)) == "(0, 0, 0, 0, 0, 1)"
+    assert "Fraction" not in repr(E6.orbit(first))
+    assert repr(E6.reflect(first, 0)) == "(-1, 0, 1, 0, 0, 0)"
+    assert repr(E6.to_dominant((-1, 0, 1, 0, 0, 0))) == "((1, 0, 0, 0, 0, 0), -1)"
+    charged = aw.lie_type("A1+U1")
+    assert repr(charged.check((1, Fraction(-1, 3)))) == "(1, -1/3)"
+    # Lookups with plain tuples still work.
+    assert E6.dominant_character(adjoint)[(Fraction(0),) * 6] == 6

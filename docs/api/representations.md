@@ -37,6 +37,11 @@ print(E6.reality(first), E6.index(first))        # complex 6
 | `T.orbit(w)`, `T.to_dominant(w)`, `T.inner(v, w)` | the Weyl group and the invariant form, long roots of squared length 2 |
 | `T.label(w)`, `T.show(content)` | names by dimension, such as `(3*,2)(1)` |
 
+Weights come back as `al.RationalVector`, a tuple of exact fractions that
+prints as `(0, 1, 0, 0, 0, 0)` or `(1, -1/3)` and otherwise behaves as the
+plain tuple: it compares and hashes the same, so either can be a dictionary
+key.
+
 A representation is named by its dimension. A complex representation whose
 highest weight is smaller than that of its dual, in the order of tuples, is
 marked `*`; a second representation with the same name gets a prime. These
@@ -122,7 +127,14 @@ print(step.source.name, ">", step.target.name, "|", step.show((0, 1)))
 
 An embedding has `step.branch(w)`, `step.show(w)`, `step.project(weight)`,
 `step.then(next_step)` and `step.index()`, the embedding index of each
-simple factor.
+simple factor. A composite built with `then` is labelled by the types along
+the way, such as `E6 > D5+U1 > A4+U1+U1`, exactly like a path found by
+`ab.explore`; its `identifier` joins the identifiers of the steps.
+
+Along a chain the `U1` charges are listed oldest first: after
+`E6 > D5+U1 > A4+U1+U1` the first charge is the one inside `E6` and the
+second the one inside `D5`. A new `U1` is appended after the charges that
+the source already has.
 
 ## Chains
 
@@ -173,6 +185,15 @@ for number, path in enumerate(all_paths, start=1):
 character and groups paths that agree. This matters because the same target
 type does not determine an embedding: the three maximal `A1` subalgebras of
 `E8`, for example, give different adjoint branchings.
+
+Routes to a target with several `U1` factors usually reach it with
+different bases for the charges. `charges="basis"` groups the branchings
+that agree after an invertible rational change of the `U1` basis, and
+`charges="drop"` compares only the semisimple part. From `E6` to
+`A2+A1+U1+U1+U1` in at most four steps the 41 routes give 35 branchings as
+written but only 2 up to a change of basis, and those two differ by the
+conjugation `3 <-> 3*` of `A2`. `ab.same_up_to_charge_basis(a, b, rank)` is
+the exact test behind `charges="basis"`.
 
 `explorer.coverage` has `complete`, `scope`, `summary`, `partial`, and
 `separate_projects` fields. `coverage.show()` renders them for a report. For

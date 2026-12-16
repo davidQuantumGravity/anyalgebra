@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+import re
+
 import pytest
 
 import anyalgebra.branching as ab
@@ -268,9 +271,9 @@ def test_explorer_offers_one_path_all_paths_tree_and_comparison() -> None:
     assert "Coverage: complete" in shown
     assert "Partial: deeper paths" in shown
     assert (
-        "Separate projects: real representation types and invariant reality "
-        "structures; non-E8 noncompact real-form compatibility tables; "
-        "disconnected groups; finite subgroups" in shown
+        "Not covered here: real representation types and invariant reality "
+        "structures; real-form compatibility for noncompact forms without a "
+        "certified table; disconnected groups; finite subgroups" in shown
     )
 
     tree = explorer.tree(max_depth=1)
@@ -314,7 +317,7 @@ def test_classical_catalog_reports_its_open_boundary() -> None:
     assert "above rank fifteen" in coverage.partial[0]
     assert coverage.separate_projects == (
         "real representation types and invariant reality structures",
-        "non-E8 noncompact real-form compatibility tables",
+        "real-form compatibility for noncompact forms without a certified table",
         "disconnected groups",
         "finite subgroups",
     )
@@ -406,3 +409,104 @@ def test_other_compact_sources_are_generated_and_noncompact_rows_are_unresolved(
         row.status == "unresolved"
         for row in noncompact.maximal(include_incompatible=True)
     )
+
+
+SM = "A2+A1+U1+U1+U1"
+TWENTY_SEVEN = (1, 0, 0, 0, 0, 0)
+
+
+def _step(source: aw.LieType, name: str) -> ab.Embedding:
+    return next(s for s in ab.maximal_subalgebras(source) if s.target.name == name)
+
+
+def test_composite_labels_match_the_paths_found_by_search() -> None:
+    explorer = ab.explore("E6")
+    route = explorer.paths(SM, max_steps=3)[0]
+    so10 = _step(T("E6"), "D5+U1")
+    su5 = _step(so10.target, "A4+U1+U1")
+    by_hand = so10.then(su5).then(_step(su5.target, SM))
+    assert so10.label == "E6 > D5+U1 (node 0)"
+    assert by_hand.label == route.label == route.embedding.label
+    assert by_hand.label == "E6 > D5+U1 > A4+U1+U1 > " + SM
+    assert by_hand.types == route.types
+    assert by_hand.identifier == route.identifier
+    assert so10.types == ("E6", "D5+U1")
+    # Composing composites keeps every intermediate type.
+    assert so10.then(su5.then(_step(su5.target, SM))).label == by_hand.label
+
+
+def test_u1_charges_are_listed_oldest_first() -> None:
+    so10 = _step(T("E6"), "D5+U1")
+    su5 = so10.then(_step(so10.target, "A4+U1+U1"))
+    # The 16 of SO(10) keeps its E6 charge 1 in the first place.
+    assert su5.show(TWENTY_SEVEN) == (
+        "27 = 10(1,-1) + 5(-2,2) + 5*(1,3) + 5*(-2,-2) + 1(4,0) + 1(1,-5)"
+    )
+    # The rows of the projection that were charges stay in place.
+    assert su5.projection[-2] == so10.projection[-1]
+    # The highest weight of the 27 is the singlet with E6 charge 4.
+    assert repr(so10.project(TWENTY_SEVEN)) == "(0, 0, 0, 0, 0, 4)"
+    assert repr(su5.project(TWENTY_SEVEN)) == "(0, 0, 0, 0, 4, 0)"
+    assert repr(su5.index()) == "(1,)"
+
+
+def test_compare_can_merge_or_drop_u1_bases() -> None:
+    explorer = ab.explore("E6")
+    exact = explorer.compare(TWENTY_SEVEN, SM, max_steps=4)
+    basis = explorer.compare(TWENTY_SEVEN, SM, max_steps=4, charges="basis")
+    dropped = explorer.compare(TWENTY_SEVEN, SM, max_steps=4, charges="drop")
+    assert len(exact.paths) == 41
+    assert exact.show().startswith("41 paths, 35 distinct endpoint branchings\n")
+    assert basis.show().startswith(
+        "41 paths, 2 distinct endpoint branchings up to a change of U1 basis\n"
+    )
+    assert dropped.show().startswith(
+        "41 paths, 2 distinct endpoint branchings with the U1 charges dropped\n"
+    )
+    # The two classes are the conjugates (3 and 3*) of each other.
+    assert basis.classes == dropped.classes
+    assert "(3,2) + (3,1) + 3 x (3*,1)" in dropped.show()
+    assert "(3*,2) + 3 x (3,1) + (3*,1)" in dropped.show()
+    assert not basis.all_equal
+    single = explorer.compare(TWENTY_SEVEN, SM, max_steps=3, charges="basis")
+    assert single.all_equal and single.classes == (0,)
+    with pytest.raises(EasyError) as caught:
+        explorer.compare(TWENTY_SEVEN, SM, charges="merge")
+    assert caught.value.code == "charges"
+    with pytest.raises(EasyError) as caught:
+        ab.explore("A1").compare((1,), "U1", max_steps=1, charges="drop")
+    assert caught.value.code == "charges"
+
+
+def test_charge_basis_equivalence_is_exact() -> None:
+    one = Fraction(1)
+    first = (((one, one), 1), ((one, -one), 1))
+    swapped = (((one, -one), 1), ((-one, one), 1))
+    scaled = (((one, 2 * one), 1), ((one, -2 * one), 1))
+    assert ab.same_up_to_charge_basis(first, scaled, 1)
+    assert ab.same_up_to_charge_basis(first, swapped, 1) is False
+    # Two charges: swap them and mix them.
+    a = (((one, 0 * one, one), 1), ((one, one, 0 * one), 2))
+    b = (((one, one, one), 1), ((one, one, 0 * one), 2))
+    assert ab.same_up_to_charge_basis(a, b, 1)
+    # A degenerate charge span must match a degenerate one.
+    flat = (((one, 0 * one, 0 * one), 1), ((one, 0 * one, 0 * one), 2))
+    assert not ab.same_up_to_charge_basis(a, flat, 1)
+    assert ab.same_up_to_charge_basis(flat, flat, 1)
+    assert ab.same_up_to_charge_basis(((((one,), 1),)), ((((one,), 1),)), 1)
+    assert not ab.same_up_to_charge_basis(first, ((((one, one), 2),)), 1)
+
+
+def test_coverage_footers_of_ordinary_examples_name_no_other_type() -> None:
+    footers = (
+        ab.explore("E6").coverage.show(),
+        ab.explore("A5").coverage.show(),
+        ab.explore("E6").real_form("e6(-26)").coverage.show(),
+        ab.explore("F4").real_form("f4").coverage.show(),
+    )
+    text = "\n".join(footers)
+    # A footer states the catalog's boundary without naming any other type.
+    assert re.findall(r"(?i)\b[a-g][0-9]+\b", text) == []
+    assert all("Not covered here:" in footer for footer in footers)
+    shown = ab.explore("E6").show_paths("A2+A2+A2", TWENTY_SEVEN, max_steps=1)
+    assert shown.endswith(footers[0])

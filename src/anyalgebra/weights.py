@@ -25,7 +25,7 @@ from fractions import Fraction
 from functools import cached_property
 
 from anyalgebra.easy import EasyError
-from anyalgebra.lie import RootSystem, inverse
+from anyalgebra.lie import RationalVector, RootSystem, _readable, inverse
 
 Weight = tuple[Fraction, ...]
 Character = dict[Weight, int]
@@ -33,7 +33,12 @@ Number = int | Fraction
 
 
 def _weight(values: Iterable[Number]) -> Weight:
-    return tuple(Fraction(value) for value in values)
+    return RationalVector(values)
+
+
+def _shown(character: Mapping[Weight, int]) -> Character:
+    """Return a character whose weights print readably, such as ``(1, 0, -1)``."""
+    return {_readable(weight): count for weight, count in character.items()}
 
 
 def smith_normal_form(
@@ -263,22 +268,29 @@ class LieType:
 
     # the Weyl group
 
-    def reflect(self, weight: Weight, index: int) -> Weight:
+    def reflect(self, weight: Sequence[Number], index: int) -> Weight:
         """Return the reflection of a weight in simple root ``index``."""
+        return _readable(self._reflect(_weight(weight), index))
+
+    def _reflect(self, weight: Weight, index: int) -> Weight:
         factor = weight[index]
         root = self.simple_roots[index]
         return tuple(a - factor * b for a, b in zip(weight, root, strict=True))
 
     def to_dominant(self, weight: Sequence[Number]) -> tuple[Weight, int]:
         """Return the dominant weight of the orbit and the sign of the element."""
-        current, sign = _weight(weight), 1
+        found, sign = self._to_dominant(_weight(weight))
+        return _readable(found), sign
+
+    def _to_dominant(self, weight: Weight) -> tuple[Weight, int]:
+        current, sign = weight, 1
         while True:
             index = next(
                 (i for i in range(self.semisimple_rank) if current[i] < 0), None
             )
             if index is None:
                 return current, sign
-            current, sign = self.reflect(current, index), -sign
+            current, sign = self._reflect(current, index), -sign
 
     def orbit(self, weight: Sequence[Number]) -> tuple[Weight, ...]:
         """Return the Weyl group orbit of a weight."""
@@ -290,12 +302,12 @@ class LieType:
             for current in layer:
                 for index in range(self.semisimple_rank):
                     if current[index]:
-                        image = self.reflect(current, index)
+                        image = self._reflect(current, index)
                         if image not in found:
                             found.add(image)
                             following.append(image)
             layer = following
-        return tuple(sorted(found, reverse=True))
+        return tuple(_readable(weight) for weight in sorted(found, reverse=True))
 
     def is_dominant(self, weight: Sequence[Number]) -> bool:
         """Say whether every Dynkin label is nonnegative."""
@@ -357,7 +369,7 @@ class LieType:
                 current = weight
                 while True:
                     current = tuple(a + b for a, b in zip(current, labels, strict=True))
-                    multiplicity = found.get(self.to_dominant(current)[0])
+                    multiplicity = found.get(self._to_dominant(current)[0])
                     if multiplicity is None:
                         break
                     total += 2 * multiplicity * self._pair(current, coefficients)
@@ -365,6 +377,7 @@ class LieType:
             assert value.denominator == 1
             if value:
                 found[weight] = int(value)
+        found = _shown(found)
         self._cache[top] = found
         return found
 
@@ -399,7 +412,7 @@ class LieType:
                 v.denominator != 1 for v in top[: self.semisimple_rank]
             ):
                 raise EasyError("character", "the weights do not form a character")
-            found[top] = count
+            found[_readable(top)] = count
             for weight, multiplicity in self.dominant_character(top).items():
                 left = remaining.get(weight, 0) - count * multiplicity
                 if left:
@@ -418,12 +431,12 @@ class LieType:
             moved = tuple(
                 x + y + z for x, y, z in zip(a, weight, self.rho, strict=True)
             )
-            dominant, sign = self.to_dominant(moved)
+            dominant, sign = self._to_dominant(moved)
             if any(value == 0 for value in dominant[: self.semisimple_rank]):
                 continue
             top = tuple(x - y for x, y in zip(dominant, self.rho, strict=True))
             found[top] = found.get(top, 0) + sign * multiplicity
-        return {weight: count for weight, count in found.items() if count}
+        return {_readable(weight): count for weight, count in found.items() if count}
 
     def _power(self, highest: Sequence[Number], degree: int, sign: int) -> Character:
         if type(degree) is not int or degree < 0:
@@ -488,7 +501,7 @@ class LieType:
     def dual(self, highest: Sequence[Number]) -> Weight:
         """Return the highest weight of the dual representation."""
         weight = self._highest(highest)
-        return self.to_dominant(tuple(-value for value in weight))[0]
+        return _readable(self._to_dominant(tuple(-value for value in weight))[0])
 
     def reality(self, highest: Sequence[Number]) -> str:
         """Return ``real``, ``pseudoreal`` or ``complex``."""

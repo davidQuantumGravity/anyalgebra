@@ -9,13 +9,15 @@ Everything is exact rational arithmetic::
     print(al.root_system("F", 4).count)  # 48
 
 A :class:`LieAlgebra` stores a basis and its brackets.  It can be built from
-structure constants, or from matrices whose commutators close, in which case
-the structure constants are recovered by exact linear algebra and the closure
-is checked rather than assumed.
+structure constants, from a table typed with :func:`anyalgebra.easy.algebra`
+(:func:`from_algebra`), or from matrices whose commutators close, in which
+case the structure constants are recovered by exact linear algebra and the
+closure is checked rather than assumed.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
@@ -25,6 +27,33 @@ from anyalgebra.easy import Algebra, EasyError, algebra
 Vector = tuple[Fraction, ...]
 Matrix = tuple[tuple[Fraction, ...], ...]
 Rows = Sequence[Sequence[int | Fraction]]
+
+
+class RationalVector(tuple[Fraction, ...]):
+    """A tuple of exact fractions that prints as ``(1, 3/2)``.
+
+    Roots, weights and projected charges are returned in this form.  It is a
+    plain tuple in every other respect: it compares and hashes like the tuple
+    of the same fractions, so either can be used as a dictionary key.
+    """
+
+    __slots__ = ()
+
+    def __new__(cls, values: Iterable[int | Fraction] = ()) -> RationalVector:
+        return super().__new__(cls, (Fraction(value) for value in values))
+
+    def __repr__(self) -> str:
+        inside = ", ".join(str(value) for value in self)
+        return f"({inside},)" if len(self) == 1 else f"({inside})"
+
+    __str__ = __repr__
+
+
+def _readable(values: Iterable[Fraction]) -> RationalVector:
+    """Wrap fractions that are already exact, without converting them again."""
+    if type(values) is RationalVector:
+        return values
+    return tuple.__new__(RationalVector, values)
 
 
 # --- exact linear algebra ----------------------------------------------------
@@ -91,27 +120,53 @@ def _exact(rows: Rows) -> Matrix:
     return matrix
 
 
+SparseRows = list[list[tuple[int, Fraction]]]
+_ZERO = Fraction(0)
+
+
+def _sparse(a: Matrix) -> SparseRows:
+    """Return the nonzero entries of each row as ``(column, value)`` pairs."""
+    return [[(j, x) for j, x in enumerate(row) if x] for row in a]
+
+
+def _accumulate(
+    total: dict[int, Fraction],
+    row: list[tuple[int, Fraction]],
+    b: SparseRows,
+    sign: int,
+) -> None:
+    for k, x in row:
+        if sign < 0:
+            x = -x
+        for j, y in b[k]:
+            total[j] = total.get(j, _ZERO) + x * y
+
+
 def _multiply(a: Matrix, b: Matrix) -> Matrix:
     size = len(a)
-    columns = [[b[k][j] for k in range(size)] for j in range(size)]
-    return tuple(
-        tuple(
-            sum(
-                (x * y for x, y in zip(row, column, strict=True) if x and y),
-                Fraction(0),
-            )
-            for column in columns
-        )
-        for row in a
-    )
+    left, right = _sparse(a), _sparse(b)
+    found = []
+    for i in range(size):
+        total: dict[int, Fraction] = {}
+        _accumulate(total, left[i], right, 1)
+        found.append(tuple(total.get(j, _ZERO) for j in range(size)))
+    return tuple(found)
+
+
+def _sparse_commutator(a: SparseRows, b: SparseRows) -> Matrix:
+    """Return ``ab - ba`` from the sparse rows of both, skipping every zero."""
+    size = len(a)
+    found = []
+    for i in range(size):
+        total: dict[int, Fraction] = {}
+        _accumulate(total, a[i], b, 1)
+        _accumulate(total, b[i], a, -1)
+        found.append(tuple(total.get(j, _ZERO) for j in range(size)))
+    return tuple(found)
 
 
 def _commutator(a: Matrix, b: Matrix) -> Matrix:
-    ab, ba = _multiply(a, b), _multiply(b, a)
-    return tuple(
-        tuple(x - y for x, y in zip(r, s, strict=True))
-        for r, s in zip(ab, ba, strict=True)
-    )
+    return _sparse_commutator(_sparse(a), _sparse(b))
 
 
 def _flat(matrix: Matrix) -> Vector:
@@ -203,6 +258,7 @@ class LieAlgebra:
                     "bracket", f"the bracket is not antisymmetric at ({i}, {j})"
                 )
         self.matrices = None if matrices is None else tuple(matrices)
+        self._killing: Matrix | None = None
 
     # brackets
 
@@ -226,6 +282,10 @@ class LieAlgebra:
 
     def jacobi_holds(self) -> bool:
         """Decide the Jacobi identity on every basis triple."""
+        return self.jacobi_failure() is None
+
+    def jacobi_failure(self) -> tuple[int, int, int] | None:
+        """Return the first basis triple where the Jacobi identity fails, if any."""
         unit = [
             tuple(Fraction(int(i == k)) for k in range(self.dimension))
             for i in range(self.dimension)
@@ -237,8 +297,8 @@ class LieAlgebra:
                 self.bracket(unit[k], self._table[i][j]),
             )
             if any(a + b + c for a, b, c in zip(*terms, strict=True)):
-                return False
-        return True
+                return (i, j, k)
+        return None
 
     # invariants
 
@@ -250,24 +310,38 @@ class LieAlgebra:
         )
 
     def killing_form(self) -> Matrix:
-        """Return the Killing form ``trace(ad x_i ad x_j)`` in the basis."""
+        """Return the Killing form ``trace(ad x_i ad x_j)`` in the basis.
+
+        It is computed once from the nonzero structure constants, as
+        ``sum c_{il}^k c_{jk}^l``, and then kept.
+        """
+        if self._killing is not None:
+            return self._killing
         size = self.dimension
-        adjoints = [self.adjoint(i) for i in range(size)]
-        transposed = [list(zip(*matrix, strict=True)) for matrix in adjoints]
+        # entries[i] lists (k, m, c) with [x_i, x_m] = ... + c x_k, and
+        # lookup[j][(a, b)] is the coefficient of x_b in [x_j, x_a].
+        entries = [
+            [
+                (k, m, c)
+                for m in range(size)
+                for k, c in enumerate(self._table[i][m])
+                if c
+            ]
+            for i in range(size)
+        ]
+        lookup = [{(m, k): c for k, m, c in row} for row in entries]
         form = [[Fraction(0)] * size for _ in range(size)]
         for i in range(size):
             for j in range(i, size):
-                value = sum(
-                    (
-                        x * y
-                        for row, column in zip(adjoints[i], transposed[j], strict=True)
-                        for x, y in zip(row, column, strict=True)
-                        if x and y
-                    ),
-                    Fraction(0),
-                )
+                other = lookup[j]
+                value = Fraction(0)
+                for k, m, c in entries[i]:
+                    d = other.get((k, m))
+                    if d is not None:
+                        value += c * d
                 form[i][j] = form[j][i] = value
-        return tuple(tuple(row) for row in form)
+        self._killing = tuple(tuple(row) for row in form)
+        return self._killing
 
     def killing_signature(self) -> tuple[int, int, int]:
         """Return the inertia ``(positive, negative, zero)`` of the Killing form.
@@ -318,24 +392,44 @@ class LieAlgebra:
         return f"LieAlgebra({self.name!r}, dimension={self.dimension})"
 
 
-def lie_closure(generators: Iterable[Rows], *, limit: int = 400) -> tuple[Matrix, ...]:
-    """Return a basis of the Lie algebra generated by square rational matrices."""
+def _closure(
+    generators: Iterable[Rows], limit: int
+) -> tuple[list[Matrix], _Span, dict[tuple[int, int], Matrix]]:
+    """Close matrices under the commutator, keeping every bracket of the basis.
+
+    Each new basis element is bracketed with all earlier ones, so the
+    returned table holds ``[b_i, b_j]`` for every ``i > j``, and the span
+    holds the basis in order.
+    """
     matrices = [_exact(rows) for rows in generators]
     if not matrices:
         raise EasyError("shape", "at least one generator is required")
     span = _Span(len(matrices[0]) ** 2)
     basis: list[Matrix] = []
-    queue = list(matrices)
+    sparse: list[SparseRows] = []
+    table: dict[tuple[int, int], Matrix] = {}
+    queue: deque[Matrix] = deque(matrices)
     while queue:
-        candidate = queue.pop(0)
+        candidate = queue.popleft()
         if len(candidate) != len(matrices[0]):
             raise EasyError("shape", "the generators have different sizes")
         if span.add(_flat(candidate)):
             if len(basis) >= limit:
                 raise EasyError("bound", f"the closure exceeds {limit} dimensions")
-            queue.extend(_commutator(candidate, other) for other in basis)
+            rows = _sparse(candidate)
+            new = len(basis)
+            for index, other in enumerate(sparse):
+                found = _sparse_commutator(rows, other)
+                table[(new, index)] = found
+                queue.append(found)
             basis.append(candidate)
-    return tuple(basis)
+            sparse.append(rows)
+    return basis, span, table
+
+
+def lie_closure(generators: Iterable[Rows], *, limit: int = 400) -> tuple[Matrix, ...]:
+    """Return a basis of the Lie algebra generated by square rational matrices."""
+    return tuple(_closure(generators, limit)[0])
 
 
 def from_matrices(
@@ -366,8 +460,67 @@ def from_matrices(
 
 
 def generated_by(generators: Iterable[Rows], *, name: str = "g") -> LieAlgebra:
-    """Return the Lie algebra generated by matrices under the commutator."""
-    return from_matrices(lie_closure(generators), name=name)
+    """Return the Lie algebra generated by matrices under the commutator.
+
+    The structure constants come from the commutators computed during the
+    closure, so no bracket is computed twice.
+    """
+    basis, span, table = _closure(generators, 400)
+    brackets: dict[tuple[int, int], Vector] = {}
+    for (i, j), matrix in table.items():
+        found = span.coordinates(_flat(matrix))
+        if found is None:  # pragma: no cover - the closure keeps every bracket
+            raise EasyError("closure", f"the commutator of {i} and {j} leaves the span")
+        brackets[(i, j)] = found
+        brackets[(j, i)] = tuple(-value for value in found)
+    return LieAlgebra(brackets, len(basis), name=name, matrices=basis)
+
+
+def from_algebra(
+    source: Algebra, *, bracket: str = "product", name: str | None = None
+) -> LieAlgebra:
+    """Read a convenience-layer algebra as a Lie algebra on the same basis.
+
+    With ``bracket="product"`` the product of ``source`` is the bracket, as
+    for a table typed with :func:`anyalgebra.easy.algebra`.  With
+    ``bracket="commutator"`` the bracket is ``xy - yx``, which turns an
+    associative algebra into a Lie algebra.  Either way antisymmetry and the
+    Jacobi identity are checked on the basis, and a failure is an error that
+    names the offending basis elements.  :meth:`LieAlgebra.as_algebra` goes
+    the other way.
+    """
+    if bracket not in ("product", "commutator"):
+        raise EasyError("bracket", "bracket must be 'product' or 'commutator'")
+    table = source.constants()
+    size = source.rank
+    labels = source.labels
+    brackets: dict[tuple[int, int], Vector] = {}
+    for i, j in product(range(size), repeat=2):
+        value = table[i][j]
+        if bracket == "commutator":
+            value = tuple(a - b for a, b in zip(value, table[j][i], strict=True))
+        brackets[(i, j)] = value
+    for i, j in combinations(range(size), 2):
+        if brackets[(i, j)] != tuple(-value for value in brackets[(j, i)]):
+            raise EasyError(
+                "bracket",
+                f"{source.name} is not antisymmetric: "
+                f"{labels[i]}*{labels[j]} is not -{labels[j]}*{labels[i]}",
+            )
+    for i in range(size):
+        if any(brackets[(i, i)]):
+            raise EasyError(
+                "bracket",
+                f"{source.name} is not antisymmetric: {labels[i]}*{labels[i]} != 0",
+            )
+    found = LieAlgebra(brackets, size, name=name or source.name, labels=source.labels)
+    triple = found.jacobi_failure()
+    if triple is not None:
+        a, b, c = (labels[k] for k in triple)
+        raise EasyError(
+            "jacobi", f"the Jacobi identity fails for {a}, {b}, {c} in {source.name}"
+        )
+    return found
 
 
 # --- classical families ------------------------------------------------------

@@ -53,7 +53,8 @@ print(al.root_system("G", 2).weyl_dimension((1, 0)))          # 7
 | `al.so(p, q)`, `al.su(p, q)`, `al.sl(n)`, `al.sp(n)`, `al.gl(n)` | classical real Lie algebras |
 | `al.from_matrices(matrices)` | structure constants from matrices that close; a dependent family or an open commutator is an error naming the pair |
 | `al.generated_by(matrices)`, `al.lie_closure(matrices)` | the Lie algebra generated under the commutator |
-| `g.jacobi_holds()`, `g.killing_form()`, `g.killing_signature()` | exact checks; the signature is `(noncompact, compact, degenerate)` |
+| `al.from_algebra(A)`, `al.from_algebra(A, bracket="commutator")` | a typed table read as a Lie bracket, or the commutators of an associative algebra; antisymmetry and the Jacobi identity are checked and a failure names the basis elements |
+| `g.jacobi_holds()`, `g.jacobi_failure()`, `g.killing_form()`, `g.killing_signature()` | exact checks; the first failing basis triple; the signature is `(noncompact, compact, degenerate)` |
 | `g.is_semisimple()`, `g.center_dimension()`, `g.derived_dimension()` | invariants |
 | `g.as_algebra()` | the bracket as a convenience-layer algebra |
 | `al.cartan_matrix(family, rank)`, `al.root_system(family, rank)` | types A to G in the Bourbaki numbering |
@@ -218,7 +219,7 @@ print(found.type, len(found.roots), found.cartan_matrix())
 | `ls.cartan_subalgebra(g)`, `ls.rank(g)` | a Cartan subalgebra of any Lie algebra, by de Graaf's algorithm |
 | `ls.radical(g)` | a basis of the solvable radical |
 | `ls.root_decomposition(g)` | a Cartan subalgebra with roots and root vectors, for a reductive algebra |
-| `found.roots`, `found.positive`, `found.simple`, `found.vectors` | the roots as rational tuples and one vector per root space |
+| `found.roots`, `found.positive`, `found.simple`, `found.vectors` | the roots as rational tuples, which print as `(1, 3/2)`, and one vector per root space |
 | `found.cartan_matrix()`, `found.cartan_integer(b, a)` | Cartan integers read off the root strings |
 | `found.type`, `found.components()` | the Cartan type of the complexification, such as `A1+A1` or `A2+T1` |
 | `found.summands()` | the simple real ideals by name |

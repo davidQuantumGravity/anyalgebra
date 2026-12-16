@@ -49,6 +49,56 @@
   `0.2.0` follows once `anyalgebra.easy` and the family modules are declared
   stable, and after that only a minor release may break working code.
 - Moved the four longest explorer checks (about 70 seconds) to the slow lane.
+- Smoothed the rough edges found while writing the notebooks:
+  - Added `al.from_algebra(A)`, which reads a table typed with
+    `aa.algebra` as a Lie bracket (or, with `bracket="commutator"`, takes
+    the commutators of an associative algebra). Antisymmetry and the Jacobi
+    identity are checked, and a failure names the basis elements;
+    `g.jacobi_failure()` returns the first failing triple.
+  - `aa.algebra` now fills in the products `1*x = x*1 = x` of its declared
+    unit (`"1"` by default) that the table leaves out, so the report no
+    longer says `unit absent` for such a table. A table that gives a product
+    of the unit differently is an error with code `unit`; pass `unit=None`
+    when a label `"1"` is not meant as the unit.
+  - Added `anyalgebra.census.magmas`: `classify_magmas(n, "associative",
+    ...)` runs a complete census of binary tables from law names in one
+    call, `orbit.magma()` turns a canonical representative back into an
+    `aa.magma`, and `outputs(m)`, `from_outputs(table)` and
+    `isomorphism(m1, m2)` move tables between the two. Added the
+    `CensusConstraint.associative()` helper, and canonical orbits and their
+    members now print their tables instead of an object address.
+  - Roots and weights print readably, as `(1, 3/2)` rather than tuples of
+    `Fraction(...)`: they are returned as `al.RationalVector`, a tuple
+    subclass that compares and hashes like the plain tuple. This covers the
+    roots of `ls.root_decomposition`, the weights returned by `aw.LieType`
+    (characters, tensor products, orbits, duals) and
+    `Embedding.project` and `Embedding.index`.
+  - **Changed:** along a chain of embeddings the `U1` charges are now listed
+    oldest first: after `E6 > D5+U1 > A4+U1+U1` the first charge is the one
+    inside `E6`. They used to be newest first, which was undocumented.
+    Code that picks a charge by position, such as a hypercharge projection
+    row, must move that entry; the branchings themselves are unchanged.
+  - `explore(T).compare` takes `charges="basis"` to group routes whose
+    branchings agree after a change of the `U1` basis, and `charges="drop"`
+    to compare only the semisimple part. The 41 routes from `E6` to
+    `A2+A1+U1+U1+U1` give 35 branchings as written but 2 up to a change of
+    basis, related by the conjugation of `A2`.
+    `ab.same_up_to_charge_basis` is the exact test.
+  - A composite built with `Embedding.then` is labelled by its types, such
+    as `E6 > D5+U1 > A4+U1+U1`, like a path found by the explorer, instead
+    of carrying `(node 0)` from its first step. `Embedding.types` lists them.
+  - The explorer's coverage footer says "Not covered here:" instead of
+    "Separate projects:", and names noncompact real forms without a
+    certified table instead of a particular exceptional type.
+  - Building `sl(3,O)` exactly takes about 4 seconds instead of 35 to 45,
+    and identifying it about 3 seconds instead of 6, on the development
+    machine: the Lie closure multiplies sparse matrices and keeps the commutators it computes
+    instead of computing them twice, the action on 3-by-3 Hermitian
+    octonionic matrices uses the cached structure constants, and the Killing
+    form is computed once from the nonzero structure constants. The
+    structure constants are identical to those computed before.
+  - The notebooks use these routes, and notebook 03 now identifies
+    `sl(3,O)` instead of skipping it.
 - Set the development version to `0.1.11`.
 
 ## 0.1.10 - 2026-10-10

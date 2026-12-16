@@ -322,3 +322,38 @@ def test_wrap_and_over_rationals() -> None:
     assert caught.value.code == "norm"
     module = FreeModule(ZZ(), Basis(("p",), coefficient_domain=ZZ()))
     assert module.rank == 1
+
+
+def test_algebra_fills_in_the_products_of_its_unit() -> None:
+    labels = ("1", "s1", "s2")
+    spin = aa.algebra(labels, {("s1", "s1"): "1", ("s2", "s2"): "1"}, name="J")
+    one, s1, _ = spin.basis
+    assert one * s1 == s1 == s1 * one and one * one == one
+    assert dict(spin.facts())["unit"] == "present"
+    # A product of the unit that agrees with the rule is accepted as given.
+    same = aa.algebra(labels, {("1", "s1"): {"s1": 1}, ("s1", "1"): "s1"})
+    assert same.one * same.s1 == same.s1
+    # Without a declared unit nothing is filled in.
+    bare = aa.algebra(labels, {("s1", "s1"): "1"}, unit=None)
+    assert not bare.basis[0] * bare.basis[1]
+    assert dict(bare.facts())["unit"] == "absent"
+    # Another label can be the unit.
+    e = aa.algebra(("e", "n"), {("n", "n"): 0}, unit="e")
+    assert e.e * e.n == e.n and e.unit == e.e
+
+
+def test_algebra_rejects_a_unit_that_the_table_contradicts() -> None:
+    with pytest.raises(aa.EasyError) as caught:
+        aa.algebra(("1", "a"), {("1", "a"): "-a"}, name="odd")
+    assert caught.value.code == "unit"
+    assert "odd declares '1' as its unit" in str(caught.value)
+    assert "unit=None" in str(caught.value)
+    with pytest.raises(aa.EasyError) as caught:
+        aa.algebra(("1", "a"), {("a", "1"): 0})
+    assert caught.value.code == "unit"
+    with pytest.raises(aa.EasyError) as caught:
+        aa.algebra(("x", "y"), {}, unit="e")
+    assert caught.value.code == "unit"
+    # The same table is fine when "1" is not meant as the unit.
+    plain = aa.algebra(("1", "a"), {("1", "a"): "-a"}, unit=None)
+    assert plain.unit is None

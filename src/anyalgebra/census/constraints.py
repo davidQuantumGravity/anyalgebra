@@ -162,6 +162,13 @@ class CensusConstraint:
         return cls._create("quasigroup")
 
     @classmethod
+    def associative(cls) -> CensusConstraint:
+        """Return the binary law ``(xy)z = x(yz)`` as an equation."""
+        x, y, z = (CensusTerm.variable(index) for index in range(3))
+        op = CensusTerm.apply
+        return cls.equation(op(op(x, y), z), op(x, op(y, z)), variable_count=3)
+
+    @classmethod
     def equation(
         cls, left: CensusTerm, right: CensusTerm, *, variable_count: int
     ) -> CensusConstraint:

@@ -39,7 +39,7 @@ from math import gcd, isqrt, lcm
 
 import anyalgebra.lie_structure as ls
 from anyalgebra.easy import EasyError
-from anyalgebra.lie import LieAlgebra, _Span, cartan_matrix, inverse
+from anyalgebra.lie import LieAlgebra, _readable, _Span, cartan_matrix, inverse
 from anyalgebra.weights import Character, LieType, Number, Weight, lie_type
 
 Row = tuple[Fraction, ...]
@@ -96,9 +96,16 @@ class Embedding:
         self.identifier = identifier or self.label
         self.kind = kind
         self.conjugacy_class = conjugacy_class
+        self._types: tuple[str, ...] = ()
 
     def project(self, weight: Sequence[Number]) -> Weight:
         """Return the weight of the subalgebra that a weight restricts to."""
+        return _readable(
+            sum((p * w for p, w in zip(row, weight, strict=True) if p), Fraction(0))
+            for row in self.projection
+        )
+
+    def _project(self, weight: Sequence[Number]) -> Weight:
         return tuple(
             sum((p * w for p, w in zip(row, weight, strict=True) if p), Fraction(0))
             for row in self.projection
@@ -108,7 +115,7 @@ class Embedding:
         """Return the content of a representation restricted to the subalgebra."""
         projected: Character = {}
         for weight, multiplicity in self.source.character(highest).items():
-            image = self.project(weight)
+            image = self._project(weight)
             projected[image] = projected.get(image, 0) + multiplicity
         return self.target.decompose(projected)
 
@@ -118,8 +125,23 @@ class Embedding:
             f"{self.source.label(highest)} = {self.target.show(self.branch(highest))}"
         )
 
+    @property
+    def types(self) -> tuple[str, ...]:
+        """Return the type names along the embedding, source first.
+
+        A single step gives ``(source, target)``; a composite built with
+        :meth:`then` lists every intermediate type.
+        """
+        return self._types or (self.source.name, self.target.name)
+
     def then(self, other: Embedding) -> Embedding:
-        """Return the composite with a further embedding into the target."""
+        """Return the composite with a further embedding into the target.
+
+        The composite's label lists the types along the way, such as
+        ``E6 > D5+U1 > A4+U1+U1``, as for a path found by :func:`explore`;
+        its identifier joins the identifiers of the steps, which name each
+        embedding exactly.
+        """
         if other.source != self.target:
             raise EasyError("shape", "the second embedding starts from another type")
         rows = [
@@ -132,14 +154,17 @@ class Embedding:
             ]
             for row in other.projection
         ]
-        return Embedding(
+        types = (*self.types, *other.types[1:])
+        found = Embedding(
             self.source,
             other.target,
             rows,
-            f"{self.label} > {other.target.name}",
+            " > ".join(types),
             identifier=f"{self.identifier}/{other.identifier}",
             kind="composite",
         )
+        found._types = types
+        return found
 
     def index(self) -> tuple[Fraction, ...]:
         """Return the embedding index of each simple factor of the subalgebra.
@@ -162,7 +187,7 @@ class Embedding:
                 others = self.target.dimension(weight) // single.dimension(piece)
                 total += count * others * single.index(piece)
             found.append(total / whole)
-        return tuple(found)
+        return _readable(found)
 
     def __repr__(self) -> str:
         return f"Embedding({self.label})"
@@ -284,11 +309,14 @@ def on_factor(source: LieType, position: int, inner: Embedding) -> Embedding:
     for start, factor in zip(inner.target.offsets, inner.target.factors, strict=True):
         rows = inner.projection[start : start + factor[1]]
         pieces.append((factor, [widen(row, offset) for row in rows]))
-    charges = [widen(row, offset) for row in inner.projection[inner_rank:]]
+    # The charges already present come first, then the new ones, so that
+    # along a chain the U1 charges are listed oldest first.
+    charges = []
     for k in range(source.abelian):
         full = [Fraction(0)] * source.rank
         full[source.semisimple_rank + k] = Fraction(1)
         charges.append(full)
+    charges += [widen(row, offset) for row in inner.projection[inner_rank:]]
     found = _assemble(source, pieces, charges)
     found.label = f"{source.name} > {found.target.name} (factor {position})"
     found.identifier = f"{source.name}.factor{position}.{inner.identifier}"
@@ -1092,7 +1120,7 @@ class CatalogCoverage:
     partial: tuple[str, ...] = ()
     separate_projects: tuple[str, ...] = (
         "real representation types and invariant reality structures",
-        "non-E8 noncompact real-form compatibility tables",
+        "real-form compatibility for noncompact forms without a certified table",
         "disconnected groups",
         "finite subgroups",
     )
@@ -1104,7 +1132,7 @@ class CatalogCoverage:
         if self.partial:
             lines.append("Partial: " + "; ".join(self.partial))
         if self.separate_projects:
-            lines.append("Separate projects: " + "; ".join(self.separate_projects))
+            lines.append("Not covered here: " + "; ".join(self.separate_projects))
         return "\n".join(lines)
 
 
@@ -1528,27 +1556,110 @@ class BranchingPath:
         return f"BranchingPath({self.label})"
 
 
+Outcome = tuple[tuple[Weight, int], ...]
+
+_CHARGE_MODES = ("exact", "basis", "drop")
+
+
+def _charge_parts(outcome: Outcome, rank: int) -> list[tuple[Weight, Weight, int]]:
+    return [(weight[:rank], weight[rank:], count) for weight, count in outcome]
+
+
+def same_up_to_charge_basis(first: Outcome, second: Outcome, rank: int) -> bool:
+    """Decide whether two branchings agree after a change of ``U1`` basis.
+
+    Each outcome lists highest weights with multiplicities; the first
+    ``rank`` entries of a weight are Dynkin labels and the rest are ``U1``
+    charges.  The answer is yes exactly when an invertible rational matrix,
+    applied to every charge vector of ``first``, gives ``second``.  It is
+    found by sending a basis of the charges of ``first`` to charges of
+    ``second`` with the same labels, in every possible way.
+    """
+    a, b = _charge_parts(first, rank), _charge_parts(second, rank)
+    if sorted((s, n) for s, _, n in a) != sorted((s, n) for s, _, n in b):
+        return False
+    width = len(a[0][1]) if a else 0
+    if width == 0:
+        return True
+    span = _Span(width)
+    chosen = [index for index, (_, q, _) in enumerate(a) if span.add(q)]
+    other = _Span(width)
+    if sum(other.add(q) for _, q, _ in b) != len(chosen):
+        return False
+    coordinates = [span.coordinates(q) for _, q, _ in a]
+    wanted = sorted((s, q, n) for s, q, n in b)
+    options = [
+        sorted({q for s, q, n in b if (s, n) == (a[index][0], a[index][2])})
+        for index in chosen
+    ]
+
+    def matches(images: Sequence[Weight]) -> bool:
+        mapped = []
+        for (s, _, n), found in zip(a, coordinates, strict=True):
+            assert found is not None
+            image = tuple(
+                sum(
+                    (c * vector[k] for c, vector in zip(found, images, strict=True)),
+                    Fraction(0),
+                )
+                for k in range(width)
+            )
+            mapped.append((s, image, n))
+        return sorted(mapped) == wanted
+
+    def search(images: list[Weight]) -> bool:
+        if len(images) == len(chosen):
+            return matches(images)
+        return any(search([*images, candidate]) for candidate in options[len(images)])
+
+    return search([])
+
+
 @dataclass(frozen=True)
 class BranchingComparison:
-    """Endpoint branchings obtained along several catalogued paths."""
+    """Endpoint branchings obtained along several catalogued paths.
+
+    ``charges`` says how the ``U1`` charges were compared: ``exact`` as
+    written, ``basis`` up to an invertible change of the ``U1`` basis, or
+    ``drop`` not at all (the outcomes are then branchings to the semisimple
+    part).  ``classes`` numbers the group of each path, from zero.
+    """
 
     paths: tuple[BranchingPath, ...]
-    outcomes: tuple[tuple[tuple[Weight, int], ...], ...]
+    outcomes: tuple[Outcome, ...]
+    charges: str = "exact"
+    classes: tuple[int, ...] = ()
+
+    def _classes(self) -> tuple[int, ...]:
+        if self.classes:
+            return self.classes
+        first: dict[Outcome, int] = {}
+        return tuple(first.setdefault(outcome, len(first)) for outcome in self.outcomes)
 
     @property
     def all_equal(self) -> bool:
         """Say whether every path gives the same endpoint character."""
-        return len(set(self.outcomes)) <= 1
+        return len(set(self._classes())) <= 1
 
     def show(self) -> str:
         """Group path numbers by equal endpoint branching."""
-        groups: dict[tuple[tuple[Weight, int], ...], list[int]] = {}
-        for number, outcome in enumerate(self.outcomes, start=1):
-            groups.setdefault(outcome, []).append(number)
-        lines = [f"{len(self.paths)} paths, {len(groups)} distinct endpoint branchings"]
-        for number, (outcome, path_numbers) in enumerate(groups.items(), start=1):
-            content = dict(outcome)
-            rendered = self.paths[0].target.show(content)
+        groups: dict[int, list[int]] = {}
+        for number, group in enumerate(self._classes(), start=1):
+            groups.setdefault(group, []).append(number)
+        target = self.paths[0].target
+        if self.charges == "drop":
+            target = LieType(target.factors)
+        how = {
+            "exact": "",
+            "basis": " up to a change of U1 basis",
+            "drop": " with the U1 charges dropped",
+        }[self.charges]
+        lines = [
+            f"{len(self.paths)} paths, {len(groups)} distinct endpoint branchings{how}"
+        ]
+        for number, path_numbers in enumerate(groups.values(), start=1):
+            content = dict(self.outcomes[path_numbers[0] - 1])
+            rendered = target.show(content)
             paths = ", ".join(str(value) for value in path_numbers)
             lines.append(f"[{number}] paths {paths}: {rendered}")
         return "\n".join(lines)
@@ -1725,8 +1836,19 @@ class BranchingExplorer:
         target: str | LieType,
         *,
         max_steps: int = 4,
+        charges: str = "exact",
     ) -> BranchingComparison:
-        """Compare endpoint characters along all catalogued paths."""
+        """Compare endpoint characters along all catalogued paths.
+
+        Equivalent routes often reach the target with a different basis for
+        its ``U1`` charges.  ``charges="exact"`` compares the charges as
+        written; ``charges="basis"`` groups routes whose branchings agree
+        after an invertible rational change of the ``U1`` basis; and
+        ``charges="drop"`` ignores the charges and compares the branchings
+        to the semisimple part.
+        """
+        if charges not in _CHARGE_MODES:
+            raise EasyError("charges", "charges must be 'exact', 'basis' or 'drop'")
         found = self.paths(target, max_steps=max_steps)
         if not found:
             destination = target if isinstance(target, str) else target.name
@@ -1735,8 +1857,36 @@ class BranchingExplorer:
                 f"no catalogued path from {self.source.name} to {destination} "
                 f"within {max_steps} steps",
             )
-        outcomes = tuple(tuple(sorted(path.branch(highest).items())) for path in found)
-        return BranchingComparison(found, outcomes)
+        endpoint = found[0].target
+        rank = endpoint.semisimple_rank
+        characters = [path.branch(highest) for path in found]
+        if charges == "drop":
+            if not endpoint.factors:
+                raise EasyError(
+                    "charges", f"{endpoint.name} has no semisimple part to keep"
+                )
+            dropped = []
+            for character in characters:
+                kept: Character = {}
+                for weight, count in character.items():
+                    piece = weight[:rank]
+                    kept[piece] = kept.get(piece, 0) + count
+                dropped.append(kept)
+            characters = dropped
+        outcomes = tuple(tuple(sorted(character.items())) for character in characters)
+        representatives: list[Outcome] = []
+        classes = []
+        for outcome in outcomes:
+            for number, known in enumerate(representatives):
+                if outcome == known or (
+                    charges == "basis" and same_up_to_charge_basis(outcome, known, rank)
+                ):
+                    classes.append(number)
+                    break
+            else:
+                classes.append(len(representatives))
+                representatives.append(outcome)
+        return BranchingComparison(found, outcomes, charges, tuple(classes))
 
 
 def explore(source: str | LieType) -> BranchingExplorer:

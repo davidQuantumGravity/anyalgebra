@@ -103,6 +103,32 @@ coordinate-preserving scalar extension between equal ordered bases.
 
 ## 2. Declare, enumerate, constrain, and classify a corpus
 
+For binary operations there is a short route that fills in every factory
+call below with defaults, takes laws by name, and moves tables to and from
+`aa.magma`:
+
+```python
+import anyalgebra.easy as aa
+from anyalgebra.census.magmas import classify_magmas, isomorphism, outputs
+
+semigroups = classify_magmas(3, "associative")  # also "commutative", ...
+assert semigroups.accepted_labeled_count == 113
+assert semigroups.orbit_count == 24
+first = semigroups.orbits[0].magma()
+assert first.check("associative")
+print(first.table())
+
+maximum = aa.magma((0, 1), lambda a, b: max(a, b))
+minimum = aa.magma((0, 1), lambda a, b: min(a, b))
+assert outputs(maximum) == (0, 1, 1, 1)
+assert isomorphism(maximum, minimum).permutation_images == (1, 0)
+```
+
+`CensusConstraint.associative()` is the associative law as an equation;
+`up_to="nothing"` keeps every labelled table apart; and `max_tables` (a
+million by default) refuses an enumeration that would not finish. The rest
+of this section spells out the same census with its explicit contracts.
+
 For a binary operation on two labelled elements there are four table cells and
 therefore `2^4 = 16` raw tables. Commutativity requires the two off-diagonal
 cells to agree, leaving `2^3 = 8` accepted labelled tables. Classification

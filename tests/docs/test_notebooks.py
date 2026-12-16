@@ -23,7 +23,7 @@ NOTEBOOKS = (
     "04_e6_branching.ipynb",
     "05_chain_to_the_standard_model.ipynb",
 )
-# Building su(3, O) exactly takes about twenty seconds.
+# Building and identifying su(3, O) and sl(3, O) exactly takes about ten seconds.
 SLOW = frozenset({"03_which_lie_algebra.ipynb"})
 
 

@@ -170,3 +170,115 @@ def test_requests_without_a_meaning_fail_with_typed_errors() -> None:
         3,
     )
     assert not broken.jacobi_holds()
+
+
+def test_from_algebra_reads_a_typed_table_as_a_lie_algebra() -> None:
+    cross = aa.algebra(
+        ("x", "y", "z"),
+        {
+            ("x", "y"): "z",
+            ("y", "z"): "x",
+            ("z", "x"): "y",
+            ("y", "x"): "-z",
+            ("z", "y"): "-x",
+            ("x", "z"): "-y",
+        },
+        name="cross",
+        unit=None,
+    )
+    g = al.from_algebra(cross)
+    assert g.name == "cross" and g.labels == ("x", "y", "z")
+    assert g.killing_signature() == (0, 3, 0)
+    assert g.basis_bracket(0, 1) == (Fraction(0), Fraction(0), Fraction(1))
+    # The round trip through as_algebra keeps every structure constant.
+    back = al.from_algebra(g.as_algebra(), name="again")
+    assert all(
+        back.basis_bracket(i, j) == g.basis_bracket(i, j)
+        for i in range(3)
+        for j in range(3)
+    )
+
+
+def test_from_algebra_takes_commutators_of_an_associative_algebra() -> None:
+    quaternions = aa.quaternions()
+    g = al.from_algebra(quaternions, bracket="commutator")
+    # The commutators of H: so(3) on i, j, k plus the central unit.
+    assert g.dimension == 4 and g.center_dimension() == 1
+    assert g.derived_dimension() == 3
+    assert g.killing_signature() == (0, 3, 1)
+
+
+def test_from_algebra_names_what_is_not_a_lie_bracket() -> None:
+    cases: tuple[tuple[Callable[[], object], str, str], ...] = (
+        (lambda: al.from_algebra(aa.quaternions()), "bracket", "antisymmetric"),
+        (
+            lambda: al.from_algebra(aa.algebra(("a",), {("a", "a"): "a"}, unit=None)),
+            "bracket",
+            "a*a != 0",
+        ),
+        (
+            # Antisymmetric, but [[x, y], y] = x breaks Jacobi with a central z.
+            lambda: al.from_algebra(
+                aa.algebra(
+                    ("x", "y", "z"),
+                    {
+                        ("x", "y"): "x",
+                        ("y", "x"): "-x",
+                        ("y", "z"): "y",
+                        ("z", "y"): "-y",
+                    },
+                    unit=None,
+                    name="bad",
+                )
+            ),
+            "jacobi",
+            "x, y, z in bad",
+        ),
+        (lambda: al.from_algebra(aa.quaternions(), bracket="anti"), "bracket", ""),
+        (
+            lambda: al.from_algebra(aa.octonions(), bracket="commutator"),
+            "jacobi",
+            "",
+        ),
+    )
+    for attempt, code, text in cases:
+        with pytest.raises(aa.EasyError) as caught:
+            attempt()
+        assert caught.value.code == code
+        assert text in str(caught.value)
+
+
+def test_exact_vectors_print_readably_and_behave_as_tuples() -> None:
+    v = al.RationalVector((1, Fraction(3, 2), -2))
+    assert repr(v) == str(v) == "(1, 3/2, -2)"
+    assert repr(al.RationalVector((Fraction(1, 2),))) == "(1/2,)"
+    assert repr(al.RationalVector()) == "()"
+    plain = (Fraction(1), Fraction(3, 2), Fraction(-2))
+    assert v == plain and hash(v) == hash(plain)
+    table: dict[tuple[Fraction, ...], str] = {plain: "found"}
+    assert table[v] == "found"
+    assert all(type(value) is Fraction for value in v)
+
+
+def test_generated_by_reuses_the_closure_brackets_exactly() -> None:
+    import anyalgebra.composition as ca
+    import anyalgebra.matrix_lie as ml
+
+    octonions = ca.octonions()
+    generators = ml._operators(octonions, 2, ml.hermitian_traceless(octonions, 2))
+    fast = al.generated_by(generators, name="fast")
+    # from_matrices recomputes every commutator from the matrices.
+    slow = al.from_matrices(al.lie_closure(generators), name="slow")
+    assert fast.dimension == slow.dimension == 45
+    assert fast.matrices == slow.matrices
+    assert all(
+        fast.basis_bracket(i, j) == slow.basis_bracket(i, j)
+        for i in range(fast.dimension)
+        for j in range(fast.dimension)
+    )
+    a = ((1, 2), (0, Fraction(1, 2)))
+    b = ((0, 1), (-3, 0))
+    assert al._multiply(al._exact(a), al._exact(b)) == (
+        (Fraction(-6), Fraction(1)),
+        (Fraction(-3, 2), Fraction(0)),
+    )
