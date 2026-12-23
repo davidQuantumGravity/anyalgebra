@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://pypi.org/project/anyalgebra/"><img src="https://img.shields.io/pypi/v/anyalgebra?color=2563eb" alt="PyPI version"></a>
+  <a href="https://doi.org/10.5281/zenodo.25565562"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25565562.svg" alt="DOI 10.5281/zenodo.25565562"></a>
   <a href="https://davidquantumgravity.github.io/anyalgebra/"><img src="https://img.shields.io/badge/docs-website-0891b2" alt="Documentation website"></a>
   <a href="https://github.com/davidQuantumGravity/anyalgebra/actions/workflows/ci.yml"><img src="https://github.com/davidQuantumGravity/anyalgebra/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <img src="https://img.shields.io/badge/python-3.11%20%7C%203.14-2563eb" alt="Python 3.11 to 3.14">
@@ -25,7 +26,8 @@ fractions. It has no dependencies and needs Python 3.11 or newer.
 [Build any structure](#3-build-a-structure-that-is-not-an-algebra) ·
 [Ask questions](#4-ask-questions) ·
 [The default set](#the-default-set) ·
-[Print forms](#print-forms)
+[Print forms](#print-forms) ·
+[Citing AnyAlgebra](#citing-anyalgebra)
 
 ## What is an algebraic structure?
 
@@ -543,6 +545,28 @@ No module becomes public merely because it exists in `src/`. Some documents
 refer to process records under `.agents/` and to research notes under
 `docs/research/`; those are maintained privately and are not part of this
 repository.
+
+## Citing AnyAlgebra
+
+If AnyAlgebra helped with a paper, please cite it:
+
+> Chester, D. (2026). *AnyAlgebra* [Computer software]. Zenodo.
+> <https://doi.org/10.5281/zenodo.25565562>
+
+```bibtex
+@software{chester_anyalgebra,
+  author    = {Chester, David},
+  title     = {AnyAlgebra},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.25565562},
+  url       = {https://doi.org/10.5281/zenodo.25565562}
+}
+```
+
+This DOI covers all versions and leads to the newest one. To let readers
+repeat a calculation exactly, also give the version you used. Version 0.1.12
+has its own DOI, [10.5281/zenodo.25565563](https://doi.org/10.5281/zenodo.25565563).
 
 ## License
 

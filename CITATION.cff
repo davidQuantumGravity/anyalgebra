@@ -8,6 +8,14 @@ abstract: >-
   algebras from their structure constants and computes weights, characters,
   tensor products, maximal subalgebras and branching rules in exact arithmetic.
 type: software
+doi: 10.5281/zenodo.25565562
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25565562
+    description: "All versions"
+  - type: doi
+    value: 10.5281/zenodo.25565563
+    description: "Version 0.1.12"
 authors:
   - family-names: "Chester"
     given-names: "David"

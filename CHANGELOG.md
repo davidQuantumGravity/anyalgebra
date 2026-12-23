@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-Nothing yet.
+- Added the Zenodo DOI, 10.5281/zenodo.25565562 for all versions, to the
+  README and `CITATION.cff`, with a section on how to cite AnyAlgebra.
 
 ## 0.1.12 - 2026-12-23
 
