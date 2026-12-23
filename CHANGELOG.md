@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.13 - 2026-12-23
+
+- `ls.identify` now names a semisimple Lie algebra in every basis. Before, it
+  gave up when no basis element, or sum of two, had eigenvalues in `Q` or `iQ`.
+  It also separates algebras that are simple over `Q` but not over the reals,
+  and it is faster.
+- New: `ls.cartan_type(g)` and `ls.simple_ideals(g)`.
+- `ls.root_decomposition` passes over unsuitable elements quickly and no longer
+  stops at large coefficients. `RootDecomposition.summands()` lists the
+  simple ideals in an order that does not depend on the basis.
+- New: `ls.structure(g)` splits any Lie algebra into a semisimple subalgebra
+  and its radical, with `levi_subalgebra`, `nilradical`, `derived_series` and
+  `lower_central_series`.
+- New: `ls.is_isomorphic(g, h)` answers yes, no, or `None` when the invariants
+  do not decide. `ls.isomorphism(g, h)` gives an explicit map between two
+  semisimple algebras that are split over `Q`.
+- New module `anyalgebra.representations`: the matrices of any irreducible
+  representation of moderate size, invariant tensors such as the cubic form
+  of the 27 of `E6`, Chevalley bases, and `split_algebra(name)` up to `E8`.
+- New module `anyalgebra.real_forms`: every real form of a simple type with
+  its Vogan and Satake diagram, restricted roots, rational structure
+  constants, and the reality of its representations.
+- `ab.explore(T).real_form(name)` now answers for every noncompact real form
+  of every simple type. Before, only the forms of `E8` were covered. The new
+  calculation reproduces the published `E8` tables.
+- Branching to a subalgebra of equal rank whose roots are roots of the larger
+  algebra no longer writes out the weights. The 146,325,270-dimensional
+  representation of `E8` branches to `D8` in under a second.
+- The README names the copyright holder.
 - Added the Zenodo DOI, 10.5281/zenodo.25565562 for all versions, to the
   README and `CITATION.cff`, with a section on how to cite AnyAlgebra.
 

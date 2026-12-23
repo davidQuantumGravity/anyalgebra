@@ -224,6 +224,8 @@ def test_errors_are_named() -> None:
         ls.root_decomposition(skewed)
     assert caught.value.code == "split"
     assert ls.rank(skewed) == 1 and skewed.killing_signature() == (0, 3, 0)
+    # The name does not need the roots.
+    assert ls.identify(skewed) == "A1, real form su(2)"
     # The Heisenberg algebra has nilpotent, not diagonalizable, adjoint maps.
     with pytest.raises(EasyError, match=r"splits over Q\(i\)"):
         ls.root_decomposition(_algebra(3, {(0, 1): [0, 0, 1]}, "heis"))

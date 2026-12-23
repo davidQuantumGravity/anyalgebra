@@ -395,20 +395,21 @@ def test_real_form_rows_delegate_exact_complex_branching_and_validate_source() -
         ab.explore("E8").real_form("e8(-24)").compatibility("E8.missing")
 
 
-def test_other_compact_sources_are_generated_and_noncompact_rows_are_unresolved() -> (
-    None
-):
+def test_real_forms_of_other_sources_are_computed() -> None:
     compact = ab.explore("F4").real_form("F4(-52)")
     assert compact.source_form == "f4"
     assert compact.coverage.complete
     assert compact.compatibility("F4.A1+G2").target_forms == ("su(2) + g2",)
 
     noncompact = ab.explore("F4").real_form("f4(-20)")
-    assert not noncompact.coverage.complete
-    assert all(
-        row.status == "unresolved"
+    assert noncompact.coverage.complete
+    rows = {
+        row.embedding.identifier: (row.status, row.target_forms)
         for row in noncompact.maximal(include_incompatible=True)
-    )
+    }
+    assert rows["F4.extended.node3.B4"] == ("compatible", ("so(8,1)", "so(9)"))
+    assert rows["F4.A1+G2"] == ("compatible", ("sl(2,R) + g2",))
+    assert rows["F4.A1.ii"] == ("incompatible", ())
 
 
 SM = "A2+A1+U1+U1+U1"

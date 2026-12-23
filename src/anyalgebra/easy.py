@@ -1728,12 +1728,24 @@ _CATALOG: Final = (
     ("al.root_system(family, rank)", "root systems of types A to G"),
     ("ls.identify(g), ls.root_decomposition(g)", "which Lie algebra is this"),
     (
+        "ls.structure(g), ls.is_isomorphic(g, h)",
+        "Levi decomposition; comparing two algebras",
+    ),
+    (
+        "rf.real_form(name), rf.all_real_forms(T)",
+        "real forms, their diagrams and matrices",
+    ),
+    (
         "aw.lie_type(name), T.tensor(v, w)",
         "representations, characters, products",
     ),
     (
         "ab.explore(T), ab.maximal_subalgebras(T)",
         "branching trees, paths, comparisons",
+    ),
+    (
+        "ar.irrep(T, w), ar.invariant_tensors(U, V)",
+        "explicit matrices and invariant forms",
     ),
     ("ac.clifford(p, q, r), ac.grassmann(n)", "Clifford and exterior algebras"),
     ("ac.gamma_matrices(p, q)", "exact gamma matrices in any signature"),
@@ -1750,8 +1762,9 @@ def catalog() -> str:
     ``ca`` for ``anyalgebra.composition``, ``am`` for ``anyalgebra.matrices``,
     ``al`` for ``anyalgebra.lie``, ``ac`` for ``anyalgebra.clifford``,
     ``aj`` for ``anyalgebra.jordan``, ``ml`` for ``anyalgebra.matrix_lie``,
-    ``ls`` for ``anyalgebra.lie_structure``, ``aw`` for ``anyalgebra.weights``
-    and ``ab`` for ``anyalgebra.branching``.
+    ``ls`` for ``anyalgebra.lie_structure``, ``aw`` for ``anyalgebra.weights``,
+    ``ab`` for ``anyalgebra.branching``, ``ar`` for
+    ``anyalgebra.representations`` and ``rf`` for ``anyalgebra.real_forms``.
     """
     width = max(len(call) for call, _ in _CATALOG)
     return "\n".join(f"{call.ljust(width)}  {text}" for call, text in _CATALOG)

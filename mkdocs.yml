@@ -82,6 +82,8 @@ nav:
       - anyalgebra.weights: reference/weights.md
       - anyalgebra.branching: reference/branching.md
       - anyalgebra.lie_structure: reference/lie_structure.md
+      - anyalgebra.representations: reference/representations.md
+      - anyalgebra.real_forms: reference/real_forms.md
   - Design:
       - Architecture decisions:
           - Overview: architecture/architecture-decisions/README.md

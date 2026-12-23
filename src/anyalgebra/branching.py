@@ -34,10 +34,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from itertools import pairwise, permutations
 from math import gcd, isqrt, lcm
 
 import anyalgebra.lie_structure as ls
+import anyalgebra.real_forms as rf
+from anyalgebra._chambers import Chambers
 from anyalgebra.easy import EasyError
 from anyalgebra.lie import LieAlgebra, _readable, _Span, cartan_matrix, inverse
 from anyalgebra.weights import Character, LieType, Number, Weight, lie_type
@@ -105,6 +108,10 @@ class Embedding:
             for row in self.projection
         )
 
+    @cached_property
+    def _chambers(self) -> Chambers | None:
+        return Chambers.of(self.source, self.target, self.projection)
+
     def _project(self, weight: Sequence[Number]) -> Weight:
         return tuple(
             sum((p * w for p, w in zip(row, weight, strict=True) if p), Fraction(0))
@@ -112,7 +119,15 @@ class Embedding:
         )
 
     def branch(self, highest: Sequence[Number]) -> Character:
-        """Return the content of a representation restricted to the subalgebra."""
+        """Return the content of a representation restricted to the subalgebra.
+
+        For a subalgebra of equal rank whose roots are roots of the source,
+        the cost depends on the number of dominant weights and not on the
+        dimension; see :mod:`anyalgebra._chambers`.
+        """
+        chambers = self._chambers
+        if chambers is not None and chambers.worthwhile(highest):
+            return self.target.decompose(chambers.project(highest))
         image_counts = self.source._lattice.project(
             highest, self.projection, self.target.semisimple_rank
         )
@@ -1323,6 +1338,20 @@ class RealFormCompatibility:
         return line
 
 
+_COMPUTED_FORMS: dict[tuple[object, ...], dict[str, tuple[str, ...]] | None] = {}
+
+
+def _computed_forms(embedding: Embedding) -> dict[str, tuple[str, ...]] | None:
+    """Return :func:`~anyalgebra.real_forms.embedding_forms`, computed once."""
+    key = (embedding.source, embedding.target, embedding.projection)
+    if key not in _COMPUTED_FORMS:
+        found = rf.embedding_forms(embedding)
+        if found is not None:
+            found = {_normalize_real_form(name): row for name, row in found.items()}
+        _COMPUTED_FORMS[key] = found
+    return _COMPUTED_FORMS[key]
+
+
 class RealFormExplorer:
     """Inspect real forms compatible with catalogued complex embeddings."""
 
@@ -1370,12 +1399,12 @@ class RealFormExplorer:
                 ),
             )
         return CatalogCoverage(
-            False,
-            "real-form compatibility",
-            "the selected noncompact source is not yet in the local certified table",
-            ("source-locked compatibility rows for this noncompact real form",),
-            (
-                "real representation types and invariant reality structures",
+            True,
+            "real forms of catalogued complex embeddings",
+            "computed from the involutions that preserve each embedding; decisive "
+            "for the embeddings in the catalog",
+            separate_projects=(
+                "real representation types along an embedding",
                 "real conjugacy classes within one compatible form",
                 "disconnected groups",
                 "finite subgroups",
@@ -1426,13 +1455,24 @@ class RealFormExplorer:
                 embedding.kind,
                 "compact-form compatibility theorem",
             )
+        computed = _computed_forms(embedding)
+        if computed is None:
+            return RealFormCompatibility(
+                self.source_form,
+                embedding,
+                "unresolved",
+                (),
+                None,
+                "the restriction has repeated summands, which the method excludes",
+            )
+        target_forms = computed.get(self.source_form, ())
         return RealFormCompatibility(
             self.source_form,
             embedding,
-            "unresolved",
-            (),
-            None,
-            "no certified local table",
+            "compatible" if target_forms else "incompatible",
+            target_forms,
+            embedding.kind if target_forms else None,
+            "computed by anyalgebra.real_forms.embedding_forms",
         )
 
     def maximal(

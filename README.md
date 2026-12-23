@@ -320,8 +320,11 @@ am.matrix(A, rows)                            matrices over any algebra
 al.so(p, q), al.su(p, q), al.sl(n), al.sp(n)  classical Lie algebras
 al.root_system(family, rank)                  root systems of types A to G
 ls.identify(g), ls.root_decomposition(g)      which Lie algebra is this
+ls.structure(g), ls.is_isomorphic(g, h)       Levi decomposition; comparing two algebras
+rf.real_form(name), rf.all_real_forms(T)      real forms, their diagrams and matrices
 aw.lie_type(name), T.tensor(v, w)             representations, characters, products
 ab.explore(T), ab.maximal_subalgebras(T)      branching trees, paths, comparisons
+ar.irrep(T, w), ar.invariant_tensors(U, V)    explicit matrices and invariant forms
 ac.clifford(p, q, r), ac.grassmann(n)         Clifford and exterior algebras
 ac.gamma_matrices(p, q)                       exact gamma matrices in any signature
 aj.hermitian(A, n)                            Hermitian Jordan algebras; J3(O) is the Albert algebra
@@ -334,7 +337,7 @@ ml.su(n, A), ml.sl(n, A)                      matrix Lie algebras over R, C, H, 
 | [Convenience layer](docs/api/easy.md) | symbols, operators, print forms, tables, reports |
 | [Composition algebras](docs/api/composition.md) | Cayley-Dickson algebras, involutions, tensor products |
 | [Algebra families](docs/api/families.md) | matrices, Lie, Clifford, Jordan, matrix Lie algebras |
-| [Representations](docs/api/representations.md) | weights, tensor products, branching, chains, global forms |
+| [Representations](docs/api/representations.md) | weights, tensor products, branching, chains, global forms, explicit matrices, real forms |
 
 ## Print forms
 
@@ -413,10 +416,9 @@ Experimental modules may change without notice.
 
 ### Not implemented yet
 
-Real-form embedding compatibility is implemented for every E8 real form and
-for compact simple sources, but non-E8 noncompact compatibility tables and
-irreducible real-module reality structures are not yet implemented. Automatic
-Weyl-dimension enumeration of every isolated classical embedding above rank
+Real forms are covered for one embedding at a time: chains of real subalgebras
+and explicit real matrices of a representation are not yet implemented.
+Automatic Weyl-dimension enumeration of every isolated classical embedding above rank
 fifteen, disconnected groups, finite subgroups, and Fierz identities also
 remain open. Classical square and form-tensor families continue beyond rank
 fifteen, and the published abnormal catalog is reproduced through rank
@@ -564,11 +566,14 @@ If AnyAlgebra helped with a paper, please cite it:
 }
 ```
 
-This DOI covers all versions and leads to the newest one. To let readers
+This DOI covers all versions and leads to the newest one archived on Zenodo,
+which can be older than the newest release. To let readers
 repeat a calculation exactly, also give the version you used. Version 0.1.12
 has its own DOI, [10.5281/zenodo.25565563](https://doi.org/10.5281/zenodo.25565563).
 
 ## License
+
+Copyright (C) 2026 David Chester.
 
 AnyAlgebra is free and open-source software under the
 [GNU Affero General Public License, version 3 only](LICENSE)

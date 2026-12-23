@@ -1,11 +1,12 @@
 # Representations, branching and subalgebras
 
-Status: implemented through v0.1.11 for complex Lie algebras. Real
-forms are covered only by a table of maximal compact subalgebras; see the
-limits at the end.
+Status: implemented through v0.1.13 for complex simple Lie algebras and
+their real forms; see the limits at the end.
 
 ```python
 import anyalgebra.branching as ab
+import anyalgebra.real_forms as rf
+import anyalgebra.representations as ar
 import anyalgebra.weights as aw
 ```
 
@@ -224,7 +225,87 @@ remaining general Weyl-dimension enumeration above rank fifteen complete.
 Displayed reports also identify the supported real-form compatibility layer,
 real representation structures, disconnected groups, and finite subgroups.
 
+## Large representations
+
+Weights are never written out one by one unless the method needs them.
+Dominant weights carry the multiplicities, and there are few of them: the
+146,325,270-dimensional representation of `E8` has 14.
+
+```python
+E8, large = aw.lie_type("E8"), (0, 0, 0, 0, 1, 0, 0, 0)
+to_d8 = next(
+    e for e in ab.maximal_subalgebras(E8) if e.identifier == "E8.extended.node0.D8"
+)
+content = to_d8.branch(large)
+print(E8.dimension(large), len(content))         # 146325270 46
+print(to_d8.target.total_dimension(content))     # 146325270
+```
+
+A subalgebra of equal rank whose roots are roots of the larger algebra has a
+dominant chamber made of `|W| / |W'|` chambers of the larger one, 135 for
+`D8` in `E8`. One image per chamber replaces the whole orbit. Every other
+embedding still runs through the orbits, which takes a fraction of a second
+for the 779,247-dimensional representation of `E8` and grows with the
+number of distinct weights.
+
+## Explicit matrices and invariants
+
+`ar.irrep` writes the matrices of a representation, with rational entries.
+
+```python
+V = ar.irrep("E6", (1, 0, 0, 0, 0, 0))
+print(V.dimension, V.relations_hold())           # 27 True
+cubic = V.symmetric_invariants(3)[0]
+print(len(cubic.terms), set(cubic.terms.values()) == {1, -1})  # 45 True
+
+ten, five = ar.irrep("A4", (0, 1, 0, 0)), ar.irrep("A4", (1, 0, 0, 0))
+print(len(ar.invariant_tensors(ten, ten, five)))  # 1: the coupling 10 10 5
+```
+
+| Call | Result |
+|---|---|
+| `ar.irrep(T, w)` | the module with `e`, `f`, `h` (one matrix per simple root), `weights` and `charge` |
+| `V.relations_hold()` | checks the Chevalley and Serre relations on the matrices |
+| `V.root_vectors` | a matrix for every root, with integer structure constants |
+| `V.form` | the invariant bilinear form, or `None` for a complex module |
+| `V.symmetric_invariants(d)`, `V.antisymmetric_invariants(d)` | a basis of the invariant polynomials or alternating forms of degree `d` |
+| `ar.invariant_tensors(U, V, W)` | a basis of the invariant couplings of several modules |
+| `V.twist(p)` | the matrix of a diagram automorphism that fixes the module |
+| `ar.split_algebra("E8")` | the split real form with integer structure constants, as a `LieAlgebra` |
+
+An invariant is a callable with integer `terms`. A module may have up to
+4,000 dimensions; the number of unknowns in an invariant grows with the
+number of index tuples of zero weight, so high degrees need small modules.
+
 ## Real forms
+
+`rf.real_form(name)` builds a real form from its Cartan involution, which is
+given by a symmetry of the Dynkin diagram and at most one painted node.
+
+```python
+g = rf.real_form("su(7,2)")
+print(g.show())
+print(g.reality((1, 0, 0, 0, 0, 0, 0, 0)))       # complex
+h = g.algebra()                                  # rational structure constants
+print(h.dimension, h.killing_signature())        # 80 (28, 52, 0)
+
+e7 = rf.real_form("e7(-25)")
+print(e7.label((0, 0, 0, 0, 0, 0, 1)))           # 56 (real)
+```
+
+| Call | Result |
+|---|---|
+| `rf.real_form(name)`, `rf.all_real_forms("E7")` | one real form by name, or all of a type |
+| `g.character`, `g.compact_dimension`, `g.maximal_compact` | the noncompact minus the compact dimension, and the maximal compact subalgebra |
+| `g.real_rank`, `g.restricted_type`, `g.restricted_roots` | the split torus, and the restricted roots with multiplicities |
+| `g.satake`, `g.diagram()` | the Satake and Vogan diagrams |
+| `g.reality(w)`, `g.conjugate(w)` | `real`, `complex` or `quaternionic`, and the conjugate module |
+| `g.algebra()`, `g.parts()` | structure constants in a basis adapted to `k + p`, and the part of each basis element |
+| `rf.embedding_forms(step)` | for each real form of the source, the real forms of the embedded subalgebra |
+
+Names that share a character, such as `so(12,6)` and `so*(18)`, are separate
+objects here. `e8(-24)` takes about twenty seconds to write out; the diagrams
+and the reality of a module are immediate.
 
 `ls.maximal_compact(name)` gives the type of the maximal compact subalgebra
 of a named real form, for example `F4` for `e6(-26)` and `B4` for `so(9,1)`.
@@ -234,7 +315,7 @@ every real form of fourteen types, that the dimension of this subalgebra is
 the one the character requires.
 
 The branching explorer also answers the separate embedding-existence
-question for every real form of E8:
+question for every real form of every simple type:
 
 ```python
 real = ab.explore("E8").real_form("E8(-24)")
@@ -249,15 +330,18 @@ print(d8.embedding.show(E8.highest_root()))
 `real.maximal(target_form="so*(16)")` to filter by a target real form, or
 `include_incompatible=True` to see certified negative rows. The compact,
 split, and E8(-24) compatibility tables cover all eleven complex maximal E8
-embeddings. Compact target forms are also generated for other compact simple
-sources. A non-E8 noncompact source is labelled unresolved rather than being
-guessed.
+embeddings. For every other source the rows are computed by
+`rf.embedding_forms`, which goes through the involutions that preserve the
+embedding. The tests check that it reproduces the published E8 tables and
+known symmetric subalgebras of `F4`, `E6` and `E7`. A row is labelled
+`unresolved` when the method does not apply, which happens for no embedding
+in the catalog up to rank nine.
 
 The compatibility row answers whether a real embedding exists. Its
 `branch()` method deliberately returns the same exact complex-character
-decomposition as the underlying `Embedding`. It does not decide whether each
-summand is real, complex, or quaternionic, construct invariant conjugations,
-or count real conjugacy classes. See the
+decomposition as the underlying `Embedding`. For the reality of a summand, ask
+the real form of the target. Conjugacy classes inside the real group are not
+counted. See the
 [real-form compatibility contract](../specifications/real-form-compatibility.md).
 
 ## Evidence records
@@ -314,9 +398,11 @@ recorded, what replay checks, and what it does not establish.
 - Stable identifiers distinguish catalogued embeddings with the same target
   type. The package does not yet compute conjugacy from first principles for
   an arbitrary user-supplied embedding.
-- Real-form embedding compatibility is complete for E8 and generated for
-  compact simple sources. Non-E8 noncompact tables, compatible chains after
-  the first step, Cartan and Vogan data, and irreducible real-module reality
-  structures are not yet computed.
+- Real-form compatibility covers one step at a time. Chains of real
+  subalgebras after the first step, conjugacy classes in the real group, and
+  explicit real matrices of a representation are not computed. The Cartan
+  involution of an algebra given by structure constants is not computed
+  either: `ls.identify` names it, and `rf.real_form` builds the same form in
+  its own basis.
 - Disconnected groups and finite subgroups are out of scope here and are
   planned separately.

@@ -255,7 +255,23 @@ print(found.type, len(found.roots), found.cartan_matrix())
 | `found.chevalley_generators()` | `(e_i, f_i, h_i)` for each simple root, satisfying the Chevalley relations |
 | `ls.classify(cartan_matrix)` | the simple types of any Cartan matrix, in any numbering |
 | `ls.real_forms(family, rank, character)` | the real forms of a simple type with a given character |
-| `ls.identify(g)` | type and real form in one line |
+| `ls.identify(g)` | type and real form in one line, in any basis (since v0.1.13) |
+| `ls.cartan_type(g)` | the type alone, such as `E6` |
+| `ls.simple_ideals(g)` | the ideals that are simple over `Q`, each with its `basis`, `algebra`, `kind`, `copies`, `characters` and `complex_pairs` |
+| `ls.structure(g)` | any Lie algebra as a semisimple subalgebra plus its radical; `.show()` describes both |
+| `ls.levi_subalgebra(g)`, `ls.nilradical(g)` | bases of a semisimple complement of the radical, and of the largest nilpotent ideal |
+| `ls.derived_series(g)`, `ls.lower_central_series(g)` | the dimensions along each series |
+| `ls.is_isomorphic(g, h)` | `True`, `False`, or `None` when the invariants agree but do not decide |
+| `ls.isomorphism(g, h)` | an explicit isomorphism of two semisimple algebras split over `Q`, checked on every bracket |
+| `ls.invariants(g)` | the numbers and names that `is_isomorphic` compares |
+
+`identify` does not need the roots one by one. A generic Cartan subalgebra has
+roots in a number field of enormous degree, but the type follows from the
+dimension, the rank and one sum over all roots, which is computed modulo a
+large prime in a way that decides it exactly. The real form follows from exact
+signatures. An algebra can be simple over `Q` and still split over the reals:
+the imaginary quaternions with `i^2 = -1` and `j^2 = sqrt(2)`, read as a
+six-dimensional algebra over `Q`, are `sl(2,R) + su(2)`.
 
 Roots are found over the Gaussian rationals `Q(i)`. A compact direction of
 a real form has imaginary eigenvalues and a noncompact one real eigenvalues,
@@ -273,10 +289,15 @@ Limits, stated plainly:
   sums or differences of two of them. If none of those is diagonalizable
   with eigenvalues in `Q` or `iQ`, the call raises an error with code
   `split`. It does not search further and does not extend the field.
+  `identify`, `cartan_type` and `simple_ideals` have no such limit.
 - Two real forms can share a character, such as `so(12,6)` and `so*(18)`.
-  Both names are then given.
-- There is no Levi decomposition yet, only the radical, and no isomorphism
-  test beyond comparing what `identify` returns.
+  Both names are then given. `anyalgebra.real_forms` builds and describes
+  the two separately.
+- `is_isomorphic` decides every pair of reductive algebras except those that
+  share such a double name. For other algebras it can prove a difference;
+  when all invariants agree it returns `None`.
+- `isomorphism` needs two algebras that are split over `Q`. It does not
+  construct maps between other real forms.
 
 ## Not covered yet
 

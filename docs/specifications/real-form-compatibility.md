@@ -1,7 +1,7 @@
 # Real-form compatibility for branching embeddings
 
-Status: E8 compatibility implemented in v0.1.11; compact compatibility is
-generated for every supported simple source.
+Status: E8 compatibility implemented in v0.1.11 from published tables;
+computed for every other simple source since v0.1.13.
 
 ## Goal
 
@@ -29,8 +29,31 @@ without pretending that it determines a real representation structure.
    rows reproduce de Graaf--Marrani Tables 133 and 134. An omitted E8 row is
    therefore reported as incompatible.
 7. For a compact simple source, every catalogued complex embedding has the
-   corresponding compact target real form. Other noncompact sources are
-   labelled unresolved until their source-locked tables are added.
+   corresponding compact target real form.
+8. For every other noncompact source the rows are computed by
+   `anyalgebra.real_forms.embedding_forms`. A row is `unresolved` only when a
+   restriction has repeated summands and the method does not apply.
+
+## Method for computed rows
+
+A real subalgebra of `g0` that complexifies to `h` in `g` corresponds to an
+involution of `g` that preserves `h`. The involutions of `h` are listed up to
+conjugacy: a diagram symmetry, possibly an exchange of isomorphic factors, and
+a painted node for each factor that is kept.
+
+- For a classical `g`, the embedding is a representation `V` of `h`. The
+  square of the involution on the summands of `V`, or the symmetry of the form
+  it defines, selects the family of real forms, and its trace the signature.
+- For an exceptional `g`, involutions inner on `h` are elements of order two
+  of its torus, all of which are listed. The others must permute the summands
+  of the complement of `h` and square to one on each summand they fix; the
+  character of `g0` follows from twisted traces.
+
+The step from an involution of `h` to one of an exceptional `g` checks the
+conditions above and that the resulting character belongs to a real form. It
+does not write the extended involution down. The comparison with the published
+E8 tables, which cover both cases, and with known symmetric subalgebras is the
+evidence that these conditions suffice.
 
 ## Acceptance criteria
 
@@ -40,6 +63,7 @@ without pretending that it determines a real representation structure.
 - E8(-24) marks B2 and the three maximal A1 classes incompatible rather than
   silently omitting them.
 - Compact E8 maps every complex target to its compact real form.
+- The computed rows equal the stored rows for E8(8) and E8(-24).
 - Invalid ambient real forms and unknown embedding identifiers fail with a
   typed `EasyError`.
 - The complex branching returned through a compatible row is exactly the
@@ -50,9 +74,7 @@ without pretending that it determines a real representation structure.
 A real form of an embedding means real Lie algebras
 `a subset g` whose complexifications give the selected complex embedding.
 Compatibility is an existence claim. It does not count conjugacy classes
-inside the real group, construct a Cartan involution or explicit real basis,
-or determine Frobenius--Schur type and invariant reality conditions for every
-restricted representation. It also does not enumerate real-maximal
+inside the real group or construct the embedded real basis. It also does not enumerate real-maximal
 subalgebras whose complexification is not a maximal complex subalgebra.
 
 ## Source

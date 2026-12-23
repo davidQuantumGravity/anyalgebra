@@ -125,13 +125,16 @@ def test_groups_partial_operations_and_other_laws() -> None:
 
 def test_catalog_lists_every_family() -> None:
     lines = aa.catalog().splitlines()
-    assert len(lines) == 22 and lines[0].startswith("aa.quaternions(), aa.octonions()")
+    assert len(lines) == 25 and lines[0].startswith("aa.quaternions(), aa.octonions()")
     text = aa.catalog()
     for call in (
         "ca.sedenions()",
         "ac.gamma_matrices(p, q)",
         "aj.hermitian(A, n)",
         "ml.su(n, A)",
+        "ls.structure(g)",
+        "ar.irrep(T, w)",
+        "rf.real_form(name)",
     ):
         assert call in text
     assert len({line.index("  ", len(line.split("  ")[0])) for line in lines}) >= 1
