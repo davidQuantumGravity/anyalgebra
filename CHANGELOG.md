@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.11 - 2026-12-22
+
 - Completed the maximal connected reductive subalgebra catalog for every
   exceptional complex Lie algebra, including the three distinct maximal
   `A1` embeddings of `E8`, with stable identifiers and dimension- and
@@ -99,7 +103,6 @@
     structure constants are identical to those computed before.
   - The notebooks use these routes, and notebook 03 now identifies
     `sl(3,O)` instead of skipping it.
-- Set the development version to `0.1.11`.
 
 ## 0.1.10 - 2026-10-10
 
