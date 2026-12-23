@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import asdict
 import json
 from pathlib import Path
 
@@ -156,3 +158,27 @@ def test_noncanonical_hostile_and_path_boundaries_fail_closed(tmp_path: Path) ->
         load_finite_algebra_atlas(oversized)
     with pytest.raises(AtlasQueryError, match="must be absolute"):
         load_finite_algebra_atlas(Path("relative"))
+
+
+def test_cached_query_revalidates_inputs_after_drift(tmp_path: Path) -> None:
+    loaded = load_finite_algebra_atlas(_built(tmp_path))
+    original = asdict(loaded)
+    expected = query_atlas(loaded)
+    assert query_atlas(loaded) == expected
+    assert original == asdict(loaded)
+    assert query_atlas(deepcopy(loaded)) == expected
+    old = loaded.object_bytes
+    object.__setattr__(loaded, "object_bytes", old[:-1])
+    with pytest.raises(AtlasQueryError, match="object set drift"):
+        query_atlas(loaded)
+    object.__setattr__(loaded, "object_bytes", old)
+    assert query_atlas(loaded) == expected
+    (key, data), *rest = old
+    object.__setattr__(loaded, "object_bytes", ((key, data + b" "), *rest))
+    with pytest.raises(AtlasQueryError):
+        query_atlas(loaded)
+    object.__setattr__(loaded, "object_bytes", old)
+    corpus = loaded.atlas.corpora[0]
+    object.__setattr__(corpus, "corpus_id", "wrong")
+    with pytest.raises(AtlasQueryError, match="corpus mismatch"):
+        query_atlas(loaded)

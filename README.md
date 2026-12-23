@@ -104,6 +104,11 @@ The second line is not zero, so the octonions are not associative, and the
 package has just shown it with a concrete triple. Python evaluates `a * b * c`
 from left to right, so write the parentheses when the order matters.
 
+Ordinary `x * y` and matrix products `X @ Y` choose their methods automatically.
+For a callable product, write `mul = O.multiplication()` and use `mul(x, y)`.
+You can inspect the formula, ask which method a pair will use, or verify it
+against the algebra's table. See [exact multiplication](docs/api/easy.md#exact-multiplication).
+
 ## 2. Build your own algebra
 
 Give the basis labels and say what each pair multiplies to. A pair you leave
@@ -423,14 +428,14 @@ and rejects the others.
 
 ## Status
 
-The source reports development version `0.1.11`. Each of `v0.1.8`, `v0.1.9`
-and `v0.1.10` is tagged; v0.1.11 is not yet tagged. The 0.1.0 milestone
+Each version from `v0.1.8` on is tagged on GitHub, and from `v0.1.11` on it
+is also published on PyPI. The 0.1.0 milestone
 closed all 60 planned v0.1 tasks, and its final task, `V01-060`, passed its
 readiness gate. The convenience layer and the family modules were added
 afterwards as the v0.1.x patches; they are tested against textbook
 statements, and their interfaces may still change.
 
-No signed archive or package-index publication exists yet. The
+The
 [current status](docs/status.md) page records the exact test, coverage, and
 artifact evidence and its boundaries.
 

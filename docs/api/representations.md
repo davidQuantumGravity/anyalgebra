@@ -48,8 +48,26 @@ marked `*`; a second representation with the same name gets a prime. These
 are conventions of this package: the tables in the literature differ among
 themselves on which member of a pair carries the bar.
 
-Any representation can be computed. The cost grows with the number of
-weights, and the tests cover small ones.
+The evaluator works with integer Dynkin labels and separate rational
+charges. It reuses the root data and dominant multiplicities of each type.
+For multiples of a fundamental weight, the factors in Weyl's dimension
+formula that are independent of the multiple cancel. Small Weyl orbits
+can be shared by several characters. For an A1 factor with only abelian
+charges alongside it, the multiplicity of a summand of highest label
+`n` is `m(n) - m(n+2)` at fixed charges. Each A1 string has step two.
+
+For symmetric and exterior powers it expands the base representation
+only. Newton's identities combine earlier irreducible multiplicities
+with the base weights multiplied by the order of each Adams operation.
+Shifted Weyl reflections give the signs. In unshifted Dynkin labels a
+coordinate of `-1` puts the shifted weight on a wall, so its contribution
+vanishes. The final division at each degree must be exact.
+
+For example, the adjoint representation of E8 has 241 distinct weights.
+Its square needs 482 shifted terms before reflections. As dimension
+checks, the symmetric square gives `27000 + 3875 + 1 = 30876` and the
+exterior square gives `30380 + 248 = 30628`. The cost of higher powers
+also depends on the number of intermediate irreducible summands.
 
 ## Global questions
 

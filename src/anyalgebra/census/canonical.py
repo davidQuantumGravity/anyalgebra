@@ -12,7 +12,7 @@ from anyalgebra.core.parents import SemanticHash
 from .equivalence import EquivalencePolicy
 from .permutations import (
     PermutationGenerationError,
-    generate_allowed_permutations,
+    _ordered,
 )
 from .spec import CensusSpecCore
 from .table_codes import OperationTableCodeError, rank_operation_table
@@ -183,7 +183,7 @@ def canonicalize_operation_table(
             field="source_outputs", reason="is not a valid table for the core"
         ) from error
     try:
-        group = generate_allowed_permutations(equivalence)
+        count, group = _ordered(equivalence)
     except PermutationGenerationError as error:
         raise CanonicalLabelError(
             field="equivalence", reason="allowed group cannot be generated"
@@ -208,7 +208,7 @@ def canonicalize_operation_table(
         source_outputs,
         chosen.target_outputs,
         chosen,
-        checked=len(group),
+        checked=count,
         orbit_size=len(images),
         stabilizer_size=stabilizer,
     )

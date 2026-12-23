@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 from math import gcd, isqrt
 
+from anyalgebra import _constraints
+from anyalgebra._bilinear import IntCells
+from anyalgebra._elimination import Row, eliminate, integral, reduce_above
 from anyalgebra.algebra.multilinear import (
     FiniteMultilinearStructure,
     MultilinearOperation,
@@ -181,6 +185,22 @@ def _rref(
     rows: tuple[_Vector, ...], width: int
 ) -> tuple[tuple[_Vector, ...], tuple[int, ...]]:
     """Compute exact reduced-echelon rows and their pivot columns."""
+    # Keep the original elimination order for a partial reduction (the
+    # augmented unit system retains the first unnormalized contradiction).
+    if rows and len(rows[0]) == width:
+        raw = integral(rows)
+        if raw is not None:
+            echelon = eliminate(raw)
+            order = reduce_above(echelon)
+            zero = Rational(0)
+            values: list[_Vector] = []
+            for j in order:
+                entries = [zero] * width
+                for i, v in echelon[j].items():
+                    entries[i] = Rational(v, echelon[j][j])
+                values.append(tuple(entries))
+            values.extend([(zero,) * width] * (len(rows) - len(order)))
+            return tuple(values), order
     reduced = [list(row) for row in rows]
     pivots: list[int] = []
     pivot_row = 0
@@ -481,8 +501,24 @@ class DerivationReport:
         )
 
 
-def _derivation_rows(algebra: FiniteMultilinearStructure) -> tuple[_Vector, ...]:
+def _checked_table(algebra: FiniteMultilinearStructure) -> tuple[int, IntCells] | None:
+    try:
+        return elementary._checked_table(algebra)
+    except ElementaryAnalysisError as error:
+        raise FingerprintAnalysisError(
+            field=error.field, reason=error.reason
+        ) from error
+
+
+def _derivation_rows(
+    algebra: FiniteMultilinearStructure,
+) -> tuple[_Vector, ...] | list[Row]:
     """Build coefficient rows for the declared column-major derivation convention."""
+    table = _checked_table(algebra)
+    if table is not None:
+        return list(
+            _constraints.derivation_rows(algebra.module.rank, table[1]).values()
+        )
     rank = algebra.module.rank
     ambient = _ambient(rank)
     rows: list[_Vector] = []
@@ -545,7 +581,12 @@ def derivation_algebra(
     work = constraints * (rank * rank) * (rank * rank)
     _preflight(bounds=bounds, constraints=constraints, work=work)
     try:
-        vectors = _kernel(_derivation_rows(checked), rank * rank)
+        rows = _derivation_rows(checked)
+        vectors = (
+            _constraints.solutions(eliminate(rows), rank * rank)
+            if isinstance(rows, list)
+            else iter(_kernel(rows, rank * rank))
+        )
         space = MatrixSpace.from_shape(rank, rank, checked.module.domain)
         matrices = tuple(_matrix_from_vector(vector, rank, space) for vector in vectors)
     except FingerprintAnalysisError:
@@ -751,10 +792,45 @@ class UnitReport:
         )
 
 
+def _sparse_laws(
+    data: _constraints.Invariants,
+) -> tuple[LawReport, LawReport, int, int, int]:
+    """Visit assignments in the declared order using their exact residuals."""
+    n, d = data.n, data.d
+    comm = {(i, j) for (j, _), row in data.comm.items() for i in row}
+    assoc = {(i, j, k) for i, j, k, _ in data.assoc}
+    for checked, (i, j) in enumerate(product(range(n), repeat=2), 1):
+        if (i, j) in comm:
+            pair = tuple(
+                Rational(data.comm.get((j, k), {}).get(i, 0), d) for k in range(n)
+            )
+            commutation = LawReport._create(
+                "commutativity", n**2, checked, (i, j), pair
+            )
+            break
+    else:
+        commutation = LawReport._create("commutativity", n**2, n**2, None, None)
+    for checked, (i, j, k) in enumerate(product(range(n), repeat=3), 1):
+        if (i, j, k) in assoc:
+            triple = tuple(
+                Rational(data.assoc.get((i, j, k, r), 0), d * d) for r in range(n)
+            )
+            associativity = LawReport._create(
+                "associativity", n**3, checked, (i, j, k), triple
+            )
+            break
+    else:
+        associativity = LawReport._create("associativity", n**3, n**3, None, None)
+    return commutation, associativity, *data.annihilators()
+
+
 def _law_data(
     algebra: FiniteMultilinearStructure,
+    data: _constraints.Invariants | None = None,
 ) -> tuple[LawReport, LawReport, int, int, int]:
     """Exhaustively test laws and compute the three annihilator dimensions."""
+    if data is not None:
+        return _sparse_laws(data)
     rank = algebra.module.rank
     ambient = _ambient(rank)
     left_rows: list[_Vector] = []
@@ -929,25 +1005,31 @@ class AlgebraFingerprint:
         associative: LawReport,
         annihilators: tuple[int, int, int],
         ideal_data: IdealSearchResult,
-        derivations: DerivationReport,
+        derivations: DerivationReport | _constraints.Invariants,
     ) -> AlgebraFingerprint:
         if cls is not AlgebraFingerprint:
             raise FingerprintAnalysisError(
                 field="fingerprint", reason="factory requires exact AlgebraFingerprint"
             )
         rank = algebra.module.rank
-        product_span = _span(
-            tuple(
-                _product(algebra, _basis_vector(rank, left), _basis_vector(rank, right))
-                for left in range(rank)
-                for right in range(rank)
-            )
-        )
+        # The span of all products is itself a two-sided ideal and was
+        # already constructed by ideals(), including coincident origins.
         product_ideal = next(
             record
             for record in ideal_data.ideals
             if "product_span_two_sided" in record.origins
         )
+        if isinstance(derivations, _constraints.Invariants):
+            left, middle, right = derivations.individual
+            nucleus, center = derivations.nucleus, derivations.center
+            derivation_dimension = derivations.derivations
+        else:
+            left = elementary.left_nucleus(algebra, options=bounds).dimension
+            middle = elementary.middle_nucleus(algebra, options=bounds).dimension
+            right = elementary.right_nucleus(algebra, options=bounds).dimension
+            nucleus = elementary.nucleus(algebra, options=bounds).dimension
+            center = elementary.center(algebra, options=bounds).dimension
+            derivation_dimension = derivations.dimension
         value = object.__new__(cls)
         for field, item in (
             ("dimension", rank),
@@ -960,29 +1042,17 @@ class AlgebraFingerprint:
             ("commutativity_pairs_checked", commutative.checked_assignments),
             ("associativity_triples_checked", associative.checked_assignments),
             ("unit_scalar_equations_checked", unit.scalar_equations),
-            (
-                "left_nucleus_dimension",
-                elementary.left_nucleus(algebra, options=bounds).dimension,
-            ),
-            (
-                "middle_nucleus_dimension",
-                elementary.middle_nucleus(algebra, options=bounds).dimension,
-            ),
-            (
-                "right_nucleus_dimension",
-                elementary.right_nucleus(algebra, options=bounds).dimension,
-            ),
-            (
-                "nucleus_dimension",
-                elementary.nucleus(algebra, options=bounds).dimension,
-            ),
-            ("center_dimension", elementary.center(algebra, options=bounds).dimension),
+            ("left_nucleus_dimension", left),
+            ("middle_nucleus_dimension", middle),
+            ("right_nucleus_dimension", right),
+            ("nucleus_dimension", nucleus),
+            ("center_dimension", center),
             ("left_annihilator_dimension", annihilators[0]),
             ("right_annihilator_dimension", annihilators[1]),
             ("two_sided_annihilator_dimension", annihilators[2]),
-            ("product_span_dimension", len(product_span)),
+            ("product_span_dimension", product_ideal.dimension),
             ("product_span_ideal_dimension", product_ideal.dimension),
-            ("derivation_dimension", derivations.dimension),
+            ("derivation_dimension", derivation_dimension),
             ("ideal_classification_status", ideal_data.status),
             (
                 "conventions",
@@ -1044,13 +1114,7 @@ class AlgebraFingerprint:
         )
 
 
-def algebra_fingerprint(
-    algebra: FiniteMultilinearStructure, *, options: AnalysisBounds | None = None
-) -> AlgebraFingerprint:
-    """Compute exact bounded rejection data, not a complete invariant."""
-    bounds = _check_bounds(options)
-    checked = _check_algebra(algebra, bounds)
-    rank = checked.module.rank
+def _preflight_fingerprint(rank: int, bounds: AnalysisBounds) -> None:
     # Product calls: law data costs 4n^3+6n^2, unit solving 2n^2, and the
     # product-span invariant another n^2.  Nested analyses preflight their
     # own complete kernel/closure work before they read their tables.
@@ -1081,8 +1145,57 @@ def algebra_fingerprint(
         constraints=center_constraints,
         work=center_constraints * rank * rank,
     )
+
+
+def _facts(
+    algebra: FiniteMultilinearStructure, options: AnalysisBounds
+) -> tuple[tuple[str, object], ...]:
+    """Compute the seven displayed invariants, without constructing witnesses."""
+    bounds = _check_bounds(options)
+    checked = _check_algebra(algebra, bounds)
+    n = checked.module.rank
+    _preflight_fingerprint(n, bounds)
+    table = _checked_table(checked)
+    if table is None:
+        report = algebra_fingerprint(checked, options=bounds)
+        return (
+            ("dimension", n),
+            ("commutative", report.commutative),
+            ("associative", report.associative),
+            ("unit", report.unit_status),
+            ("center dimension", report.center_dimension),
+            ("nucleus dimension", report.nucleus_dimension),
+            ("derivation dimension", report.derivation_dimension),
+        )
+    d, cells = table
+    data = _constraints.Invariants(n, d, cells, separate=False)
+    return (
+        ("dimension", n),
+        ("commutative", not any(data.comm.values())),
+        ("associative", not data.assoc),
+        ("unit", "present" if _constraints.has_unit(n, d, cells) else "absent"),
+        ("center dimension", data.center),
+        ("nucleus dimension", data.nucleus),
+        ("derivation dimension", data.derivations),
+    )
+
+
+def algebra_fingerprint(
+    algebra: FiniteMultilinearStructure, *, options: AnalysisBounds | None = None
+) -> AlgebraFingerprint:
+    """Compute exact bounded rejection data, not a complete invariant."""
+    bounds = _check_bounds(options)
+    checked = _check_algebra(algebra, bounds)
+    _preflight_fingerprint(checked.module.rank, bounds)
     try:
-        commutative, associative, left, right, two_sided = _law_data(checked)
+        n = checked.module.rank
+        table = _checked_table(checked) if n >= 3 else None
+        data = (
+            _constraints.Invariants(n, *table, separate=True)
+            if table is not None
+            else None
+        )
+        commutative, associative, left, right, two_sided = _law_data(checked, data)
         return AlgebraFingerprint._create(
             algebra=checked,
             bounds=bounds,
@@ -1091,7 +1204,9 @@ def algebra_fingerprint(
             associative=associative,
             annihilators=(left, right, two_sided),
             ideal_data=ideals(checked, options=bounds),
-            derivations=derivation_algebra(checked, options=bounds),
+            derivations=data
+            if data is not None
+            else derivation_algebra(checked, options=bounds),
         )
     except FingerprintAnalysisError:
         raise

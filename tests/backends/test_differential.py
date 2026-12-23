@@ -1283,7 +1283,11 @@ def test_contract_metadata_and_missing_method_are_closed() -> None:
     assert differential._method(object(), "missing", 1, ()) is None
 
 
-def test_execution_failure_observation_sets_remain_content_addressed() -> None:
+def test_execution_failure_observation_sets_remain_content_addressed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Receipts bind wall-clock seconds. Hold them fixed to isolate the observations.
+    monkeypatch.setattr(evidence_run, "_utc_now", lambda: "2026-01-01T00:00:00Z")
     request = _request()
 
     class Fails(Adapter):

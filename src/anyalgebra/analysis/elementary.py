@@ -15,7 +15,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from anyalgebra.algebra.multilinear import FiniteMultilinearStructure
+from anyalgebra import _constraints
+from anyalgebra._bilinear import IntCells
+from anyalgebra._denominators import denominator, scaled
+from anyalgebra.algebra.multilinear import (
+    FiniteMultilinearStructure,
+    evaluate_multilinear,
+)
 from anyalgebra.core.domains import DomainElement, QQ, ZZ
 from anyalgebra.core.elements import SparseElement
 from anyalgebra.core.errors import AnyAlgebraError
@@ -220,8 +226,14 @@ def _multiply_elements(
     algebra: FiniteMultilinearStructure, left: SparseElement, right: SparseElement
 ) -> SparseElement:
     """Extend a total binary basis table bilinearly using existing module arithmetic."""
-    result = algebra.module.zero()
     try:
+        if algebra.module.domain is QQ() or algebra.module.domain is ZZ():
+            return evaluate_multilinear(
+                algebra,
+                _element(algebra, left, field="left"),
+                _element(algebra, right, field="right"),
+            )
+        result = algebra.module.zero()
         for left_index, left_coefficient in left.coordinates().items():
             for right_index, right_coefficient in right.coordinates().items():
                 result = result.add(
@@ -241,19 +253,9 @@ def _zero(rank: int) -> _Vector:
     return tuple(Rational(0) for _ in range(rank))
 
 
-def _add(left: _Vector, right: _Vector) -> _Vector:
-    """Add two already dimension-matched exact rational coordinate vectors."""
-    return tuple(a.add(b) for a, b in zip(left, right, strict=True))
-
-
 def _subtract(left: _Vector, right: _Vector) -> _Vector:
     """Subtract two already dimension-matched exact rational coordinate vectors."""
     return tuple(a.subtract(b) for a, b in zip(left, right, strict=True))
-
-
-def _scale(vector: _Vector, scalar: Rational) -> _Vector:
-    """Scale an exact coordinate vector by one rational coefficient."""
-    return tuple(value.multiply(scalar) for value in vector)
 
 
 def _element_vector(element: SparseElement, rank: int) -> _Vector:
@@ -281,66 +283,78 @@ def _basis_vector(rank: int, index: int) -> _Vector:
     return tuple(Rational(1 if position == index else 0) for position in range(rank))
 
 
+def _checked_cell(
+    algebra: FiniteMultilinearStructure, left_index: int, right_index: int
+) -> list[tuple[int, Rational]]:
+    """Read through the diagnostic boundary, independently of cached tables."""
+    result = []
+    output_indices: set[int] = set()
+    try:
+        entries = tuple(
+            algebra.operation.coefficients_for_basis(left_index, right_index)
+        )
+    except Exception as error:
+        raise ElementaryAnalysisError(
+            field="algebra", reason="structure-constant entries are malformed"
+        ) from error
+    for entry in entries:
+        if type(entry) is not tuple or len(entry) != 2:
+            raise ElementaryAnalysisError(
+                field="algebra",
+                reason="structure-constant entries are malformed",
+            )
+        output_index, coefficient = entry
+        if type(output_index) is not int or not (
+            0 <= output_index < algebra.module.rank
+        ):
+            raise ElementaryAnalysisError(
+                field="algebra",
+                reason=(
+                    "structure-constant output index must be an exact "
+                    "in-range built-in int"
+                ),
+            )
+        if output_index in output_indices:
+            raise ElementaryAnalysisError(
+                field="algebra",
+                reason="structure-constant output index is duplicated",
+            )
+        output_indices.add(output_index)
+        if (
+            not isinstance(coefficient, DomainElement)
+            or coefficient.parent is not QQ()
+            or type(coefficient.value) is not Rational
+        ):
+            raise ElementaryAnalysisError(
+                field="algebra",
+                reason="QQ structure-constant payload is malformed",
+            )
+        result.append((output_index, coefficient.value))
+    return result
+
+
 def _product(
     algebra: FiniteMultilinearStructure, left: _Vector, right: _Vector
 ) -> _Vector:
     """Extend the stored binary basis product bilinearly over exact QQ vectors."""
-    result = _zero(algebra.module.rank)
+    # Keep this diagnostic boundary independent of the cached table. Each
+    # accessed cell is checked, and only its nonzero outputs are accumulated.
+    result = [Rational(0)] * algebra.module.rank
     for left_index, left_coefficient in enumerate(left):
         if left_coefficient.numerator == 0:
             continue
         for right_index, right_coefficient in enumerate(right):
             if right_coefficient.numerator == 0:
                 continue
+            entries = _checked_cell(algebra, left_index, right_index)
+            if not entries:
+                continue
             scalar = left_coefficient.multiply(right_coefficient)
-            cell = _zero(algebra.module.rank)
-            output_indices: set[int] = set()
-            try:
-                entries = tuple(
-                    algebra.operation.coefficients_for_basis(left_index, right_index)
-                )
-            except Exception as error:
-                raise ElementaryAnalysisError(
-                    field="algebra", reason="structure-constant entries are malformed"
-                ) from error
-            for entry in entries:
-                if type(entry) is not tuple or len(entry) != 2:
-                    raise ElementaryAnalysisError(
-                        field="algebra",
-                        reason="structure-constant entries are malformed",
-                    )
-                output_index, coefficient = entry
-                if type(output_index) is not int or not (
-                    0 <= output_index < algebra.module.rank
-                ):
-                    raise ElementaryAnalysisError(
-                        field="algebra",
-                        reason=(
-                            "structure-constant output index must be an exact "
-                            "in-range built-in int"
-                        ),
-                    )
-                if output_index in output_indices:
-                    raise ElementaryAnalysisError(
-                        field="algebra",
-                        reason="structure-constant output index is duplicated",
-                    )
-                output_indices.add(output_index)
-                if (
-                    not isinstance(coefficient, DomainElement)
-                    or coefficient.parent is not QQ()
-                    or type(coefficient.value) is not Rational
-                ):
-                    raise ElementaryAnalysisError(
-                        field="algebra",
-                        reason="QQ structure-constant payload is malformed",
-                    )
-                cell = tuple(
-                    coefficient.value if position == output_index else value
-                    for position, value in enumerate(cell)
-                )
-            result = _add(result, _scale(cell, scalar))
-    return result
+            for output_index, value in entries:
+                term = value.multiply(scalar)
+                current = result[output_index]
+                result[output_index] = current.add(term) if current.numerator else term
+    return tuple(result)
 
 
 def _associator_vector(
@@ -361,6 +375,17 @@ def commutator(
     left = _element(checked, x, field="x")
     right = _element(checked, y, field="y")
     try:
+        from anyalgebra._contraction import coordinates, table_for, use_paired
+
+        if use_paired(
+            checked.module.rank,
+            len(left._coordinate_pairs) * len(right._coordinate_pairs),
+        ) and checked.operation._native_inputs((left, right)):
+            return (
+                table_for(checked)
+                .paired(-1)
+                .product(checked.module, coordinates(left), coordinates(right))
+            )
         return _multiply_elements(checked, left, right).subtract(
             _multiply_elements(checked, right, left)
         )
@@ -399,7 +424,40 @@ def associator(
         ) from error
 
 
+def _checked_table(algebra: FiniteMultilinearStructure) -> tuple[int, IntCells] | None:
+    """Check the operation's actual outputs, then clear a bounded denominator."""
+    n = algebra.module.rank
+    raw = {
+        (i, j): entries
+        for i in range(n)
+        for j in range(n)
+        if (entries := _checked_cell(algebra, i, j))
+    }
+    d = denominator(c for terms in raw.values() for _, c in terms)
+    if d is None:
+        return None
+    cells: IntCells = {
+        ij: tuple((k, scaled(c, d)) for k, c in terms) for ij, terms in raw.items()
+    }
+    return d, cells
+
+
 def _associator_columns(
+    algebra: FiniteMultilinearStructure, slots: tuple[int, ...], commute: bool
+) -> tuple[SparseElement, ...] | None:
+    """Read each checked cell once and stack only nonzero constraint rows."""
+    n = algebra.module.rank
+    table = _checked_table(algebra)
+    if table is None:
+        return None
+    _, cells = table
+    pivots = _constraints.nuclear(
+        _constraints.paths(cells), slots, cells if commute else None
+    )
+    return tuple(_as_element(algebra, v) for v in _constraints.solutions(pivots, n))
+
+
+def _dense_associator_columns(
     algebra: FiniteMultilinearStructure, slot: int
 ) -> tuple[_Columns, ...]:
     """Build all linear associator constraints for one declared nucleus slot."""
@@ -518,12 +576,16 @@ def _report(
         else "nucleus"
     )
     try:
-        samples = tuple(
-            sample for slot in slots for sample in _associator_columns(checked, slot)
-        )
-        if commute:
-            samples = (*samples, *_commutator_columns(checked))
-        basis = _nullspace(checked, samples)
+        basis = _associator_columns(checked, slots, commute)
+        if basis is None:
+            samples = tuple(
+                sample
+                for slot in slots
+                for sample in _dense_associator_columns(checked, slot)
+            )
+            if commute:
+                samples = (*samples, *_commutator_columns(checked))
+            basis = _nullspace(checked, samples)
     except ElementaryAnalysisError:
         raise
     except Exception as error:

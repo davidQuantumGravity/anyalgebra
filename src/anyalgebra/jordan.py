@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 from itertools import combinations_with_replacement, product
 
+from anyalgebra._packed import jordan as _packed_identity
 from anyalgebra.easy import Algebra, EasyError, Element, algebra
 
 Sparse = dict[int, Fraction]
@@ -34,19 +35,16 @@ class _Table:
 
     def __init__(self, source: Algebra) -> None:
         self.rank = source.rank
+        self._index = source._product_table
         self.cells: list[list[Sparse]] = [
-            [_sparse((a * b).vector) for b in source.basis] for a in source.basis
+            [{} for _ in range(self.rank)] for _ in range(self.rank)
         ]
+        for (i, j), cell in self._index.cells.items():
+            self.cells[i][j] = dict(cell)
 
     def multiply(self, u: Sparse, v: Sparse) -> Sparse:
         """Return the product of two sparse coordinate vectors."""
-        return _combine(
-            *((a * b, self.cells[i][j]) for i, a in u.items() for j, b in v.items())
-        )
-
-
-def _sparse(vector: Sequence[Fraction]) -> Sparse:
-    return {index: value for index, value in enumerate(vector) if value}
+        return {k: c for k, c in self._index.indexed(u, v).items() if c}
 
 
 def _combine(*terms: tuple[int | Fraction, Sparse]) -> Sparse:
@@ -160,7 +158,15 @@ def trace(x: Element) -> Fraction:
 
 def trace_form(x: Element, y: Element) -> Fraction:
     """Return the symmetric bilinear form ``trace(x o y)``."""
-    return trace(x * y)
+    if x.algebra is not y.algebra:
+        raise EasyError("parent", "trace inputs must belong to the same algebra")
+    # Project the actual table. This also handles indefinite norms and
+    # custom products whose diagonal outputs cancel within a cell.
+    n = diagonal_count(x.algebra)
+    if not x.algebra.structure.operation._native_inputs((x.raw, y.raw)):
+        return trace(x * y)
+    project = x.algebra._product_table.summed_outputs(n)
+    return project(x.raw, y.raw)
 
 
 def freudenthal(x: Element, y: Element) -> Element:
@@ -173,11 +179,8 @@ def freudenthal(x: Element, y: Element) -> Element:
             "structure", "the Freudenthal product is defined on 3-by-3 matrices"
         )
     tx, ty = trace(x), trace(y)
-    return (
-        x * y
-        - (tx * y + ty * x) / 2
-        + one(x.algebra) * ((tx * ty - trace_form(x, y)) / 2)
-    )
+    xy = x * y
+    return xy - (tx * y + ty * x) / 2 + one(x.algebra) * ((tx * ty - trace(xy)) / 2)
 
 
 def determinant(x: Element) -> Fraction:
@@ -207,6 +210,12 @@ def satisfies_jordan_identity(source: Algebra) -> bool:
     left multiplication by ``u o v + v o u`` and ``R_c`` right multiplication
     by ``c``.  The commutators ``[R_c, L_k]`` are computed once per basis pair.
     """
+    if source.structure.operation._native_type is not None:
+        index = source._product_table
+        if index.denominator is not None:
+            result = _packed_identity(source.rank, index.integral[1])
+            if result is not None:
+                return result
     table = _Table(source)
     rank = source.rank
     # left[k][j] = e_k * e_j and right[c][j] = e_j * e_c, as sparse columns
@@ -262,18 +271,15 @@ def tensor_jordan(
     The dimension is ``dim(left) * (n + n(n-1)/2 * dim(right))``.
     """
     jordan_factor = hermitian(right, size)
-    first, second = _Table(left), _Table(jordan_factor)
     width = jordan_factor.rank
     labels = [f"{a}|{x}" for a, x in product(left.labels, jordan_factor.labels)]
-    table = {}
-    for (i, j), (k, m) in product(product(range(left.rank), range(width)), repeat=2):
-        cell = {
-            labels[a * width + b]: x * y
-            for a, x in first.cells[i][k].items()
-            for b, y in second.cells[j][m].items()
+    table = {
+        (labels[i * width + j], labels[k * width + m]): {
+            labels[a * width + b]: x * y for a, x in first for b, y in second
         }
-        if cell:
-            table[(labels[i * width + j], labels[k * width + m])] = cell
+        for (i, k), first in left._product_table.cells.items()
+        for (j, m), second in jordan_factor._product_table.cells.items()
+    }
     default = f"{left.name}xJ{size}({right.name})"
     return algebra(labels, table, name=name or default, unit=None)
 

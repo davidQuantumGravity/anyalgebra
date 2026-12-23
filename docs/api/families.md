@@ -60,6 +60,19 @@ print(al.root_system("G", 2).weyl_dimension((1, 0)))          # 7
 | `al.cartan_matrix(family, rank)`, `al.root_system(family, rank)` | types A to G in the Bourbaki numbering |
 | `system.positive`, `system.count`, `system.weyl_dimension(labels)` | roots and Weyl's dimension formula |
 
+The Jacobi check may infer triples by proving that the adjoint actions of
+generators are derivations. The bracket of two such elements has adjoint
+equal to the commutator of their derivations, which is a derivation again.
+The check takes the first unproved basis index next, preserving the first
+failing triple in lexicographic order.
+
+For a sparse alternating table,
+`anyalgebra.experimental.exact_linear.jacobi_certificate(table)` returns
+`seeds`, `failure`, `certified_triples` and `direct_triples`. The certified
+prefix excludes a failure. The direct count includes a failing evaluation.
+`jacobi_basis_triples(table)` keeps its exhaustive traversal and pair
+`(checked, failure)`. Both functions validate the table first.
+
 ## Clifford algebras and gamma matrices (`anyalgebra.clifford`, v0.1.5)
 
 ```python
@@ -85,6 +98,9 @@ print(ac.satisfies_clifford_relations(gammas, 11, 3))       # True
 J = aj.hermitian(ca.octonions(), 3)      # the 27-dimensional Albert algebra
 print(J.rank, aj.is_jordan(J))           # 27 True
 print(aj.is_jordan(aj.hermitian(ca.octonions(), 4)))    # False
+mul = J.multiplication()
+assert mul.algorithm == "albert" and mul.scalar_multiplications == 152
+assert mul.verify()
 ```
 
 | Call | Meaning |
@@ -94,6 +110,19 @@ print(aj.is_jordan(aj.hermitian(ca.octonions(), 4)))    # False
 | `aj.freudenthal(x, y)`, `aj.determinant(x)` | cross product and cubic norm on `J_3(A)` |
 | `aj.is_commutative`, `aj.satisfies_jordan_identity`, `aj.is_jordan` | exact law tests by full linearization |
 | `aj.tensor_jordan(A, n, B)`, `aj.tensor_jordan_dimension` | the carrier `A tensor J_n(B)` |
+
+For the compact and split Albert algebras, the three upper entries share
+one trilinear form. With upper entries `p, q, r` in positions 12, 13, 23,
+it is the norm pairing of `p r` with `q`. Treating each slot in turn as
+the output gives the three cross terms. The [dense formula](easy.md#exact-multiplication)
+uses 54 products for diagonal and diagonal-edge contributions. Each of
+eight Walsh terms then takes four products of signed sums, and each signed
+correction takes three products by reusing the coordinate products.
+This gives `54 + 8 * 4 + 22 * 3 = 152` products for the compact form
+and `54 + 8 * 4 + 20 * 3 = 146` for the split form.
+
+`aj.trace_form` contracts the actual diagonal output coefficients once
+per handle. It needs only the resulting scalar form for subsequent calls.
 
 ## Matrix Lie algebras over an algebra (`anyalgebra.matrix_lie`, v0.1.7)
 

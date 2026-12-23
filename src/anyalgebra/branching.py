@@ -113,6 +113,11 @@ class Embedding:
 
     def branch(self, highest: Sequence[Number]) -> Character:
         """Return the content of a representation restricted to the subalgebra."""
+        image_counts = self.source._lattice.project(
+            highest, self.projection, self.target.semisimple_rank
+        )
+        if image_counts is not None:
+            return self.target.decompose(image_counts)
         projected: Character = {}
         for weight, multiplicity in self.source.character(highest).items():
             image = self._project(weight)

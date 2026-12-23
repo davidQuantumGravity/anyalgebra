@@ -16,6 +16,7 @@ from anyalgebra.core.parents import SemanticHash
 from .models import (
     AtlasRepresentative,
     FiniteAlgebraAtlas,
+    _atlas_body,
     atlas_record,
     create_atlas_corpus,
 )
@@ -108,8 +109,28 @@ class AtlasQueryError(AnyAlgebraError, ValueError):
         super().__init__(f"invalid atlas query {field}: {reason}")
 
 
+_Analysis = tuple[int, int, Mapping[str, str], Mapping[str, str | int | bool]]
+
+
 @dataclass(frozen=True, slots=True)
-class LoadedAtlas:
+class _QuerySnapshot:
+    """Immutable query fields with exact identities of the verified inputs."""
+
+    objects: tuple[tuple[SemanticHash, bytes], ...]
+    identifiers: tuple[tuple[str, str], ...]
+    links: bytes
+    analyses: tuple[_Analysis, ...]
+
+
+class _QueryCache:
+    # Keep ephemeral views out of the public fields, equality and serialized
+    # state. A copy has to verify its own evidence before reusing a view.
+    __slots__ = ("_snapshot",)
+    _snapshot: _QuerySnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedAtlas(_QueryCache):
     """A fully verified atlas plus immutable canonical object bytes."""
 
     atlas: FiniteAlgebraAtlas
@@ -636,6 +657,61 @@ def _analysis_view(
     )
 
 
+def _verified_analyses(loaded: LoadedAtlas) -> tuple[_Analysis, ...]:
+    # Compare immutable bytes by tuple identity and independently snapshot the
+    # hash strings and full link graph. A supplied or changed record must pass
+    # exactly the same checks as the first query.
+    cached = getattr(loaded, "_snapshot", None)
+    if (
+        type(cached) is _QuerySnapshot
+        and cached.objects is loaded.object_bytes
+        and loaded.verified_object_count == len(cached.identifiers)
+        and cached.identifiers
+        == tuple((key.algorithm, key.digest) for key, _ in loaded.object_bytes)
+        and cached.links == _encoded(_atlas_body(loaded.atlas))
+    ):
+        return cached.analyses
+    records = {
+        identifier: _object_record(encoded, identifier)
+        for identifier, encoded in loaded.object_bytes
+    }
+    if set(records) != set(
+        loaded.atlas.header.evidence_ids
+    ) or loaded.verified_object_count != len(records):
+        raise AtlasQueryError(field="atlas", reason="loaded object set drift")
+    _verify_corpus_links(loaded.atlas, records)
+    views: list[_Analysis] = []
+    for corpus in loaded.atlas.corpora:
+        for representative in corpus.representatives:
+            analysis = _record_for(
+                records,
+                representative.analysis_ids[0],
+                "anyalgebra.census.capability_analysis_record",
+            )
+            size, arity, statuses, invariants = _analysis_view(analysis)
+            views.append(
+                (
+                    size,
+                    arity,
+                    MappingProxyType(dict(sorted(statuses.items()))),
+                    MappingProxyType(dict(sorted(invariants.items()))),
+                )
+            )
+    output = tuple(views)
+    if type(loaded.object_bytes) is tuple and all(
+        type(item) is tuple and type(item[0]) is SemanticHash and type(item[1]) is bytes
+        for item in loaded.object_bytes
+    ):
+        snapshot = _QuerySnapshot(
+            loaded.object_bytes,
+            tuple((key.algorithm, key.digest) for key, _ in loaded.object_bytes),
+            _encoded(_atlas_body(loaded.atlas)),
+            output,
+        )
+        object.__setattr__(loaded, "_snapshot", snapshot)
+    return output
+
+
 def query_atlas(
     loaded: object,
     *,
@@ -676,37 +752,24 @@ def query_atlas(
         requested_invariants.append((checked_name, cast(str | int | bool, expected)))
     if len({name for name, _ in requested_invariants}) != len(requested_invariants):
         raise AtlasQueryError(field="invariant_fields", reason="contains duplicates")
-    records = {
-        identifier: _object_record(encoded, identifier)
-        for identifier, encoded in loaded.object_bytes
-    }
-    if set(records) != set(
-        loaded.atlas.header.evidence_ids
-    ) or loaded.verified_object_count != len(records):
-        raise AtlasQueryError(field="atlas", reason="loaded object set drift")
-    _verify_corpus_links(loaded.atlas, records)
+    analyses = iter(_verified_analyses(loaded))
     matches: list[AtlasMatch] = []
     examined = 0
     for corpus in loaded.atlas.corpora:
         for representative in corpus.representatives:
             examined += 1
-            analysis = _record_for(
-                records,
-                representative.analysis_ids[0],
-                "anyalgebra.census.capability_analysis_record",
-            )
-            size, operation_arity, statuses, invariants = _analysis_view(analysis)
+            size, operation_arity, statuses, invariants = next(analyses)
             if carrier_size is not None and size != carrier_size:
                 continue
             if arity is not None and operation_arity != arity:
                 continue
             if canonical_id is not None and representative.canonical_id != canonical_id:
                 continue
-            if any(
+            if requested_laws and any(
                 statuses.get(law) != "proved_on_complete_grid" for law in requested_laws
             ):
                 continue
-            if any(
+            if requested_invariants and any(
                 invariants[name] != expected for name, expected in requested_invariants
             ):
                 continue
@@ -719,8 +782,8 @@ def query_atlas(
                     accepted_member_count=representative.accepted_member_count,
                     carrier_size=size,
                     arity=operation_arity,
-                    law_statuses=MappingProxyType(dict(sorted(statuses.items()))),
-                    invariants=MappingProxyType(dict(sorted(invariants.items()))),
+                    law_statuses=statuses,
+                    invariants=invariants,
                 )
             )
     return AtlasQueryResult(tuple(matches), examined)

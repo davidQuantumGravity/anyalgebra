@@ -17,13 +17,151 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from fractions import Fraction
+from itertools import pairwise
+from math import comb, prod
 from typing import Final
+
+from anyalgebra._denominators import clear, denominator, scaled
+from anyalgebra._packed import pack, unpack
 
 Monomial = tuple[tuple[str, int], ...]
 Number = int | Fraction
 
 
+def _dense_product(
+    left: Mapping[Monomial, Fraction], right: Mapping[Monomial, Fraction]
+) -> dict[Monomial, Fraction] | None:
+    """Exact Kronecker substitution for dense univariate inputs.
+
+    With B = 256**width, every signed convolution coefficient is strictly
+    between -B/2 and B/2. Adding B/2 in each output slot therefore unpacks
+    negative and positive coefficients without carries between slots.
+    """
+    name = None
+    vectors = []
+    for terms in (left, right):
+        # The density guard below gives a hard upper bound on the degree.
+        # Fill the slots directly, including any interior zero coefficients.
+        values = [Fraction()] * (2 * len(terms))
+        degree = 0
+        for monomial, q in terms.items():
+            if not monomial:
+                values[0] = q
+                continue
+            if len(monomial) != 1:
+                return None
+            ((var, k),) = monomial
+            if name is None:
+                name = var
+            if var != name or type(k) is not int or not 0 < k < len(values):
+                return None
+            values[k] = q
+            if k > degree:
+                degree = k
+        vectors.append(values[: degree + 1])
+    if name is None:
+        return None
+    pair = clear(vectors[0], vectors[1])
+    if pair is None:
+        return None
+    x, y, divisor = pair
+    bits = max(map(int.bit_length, x)) + max(map(int.bit_length, y))
+    # At most L terms of magnitude < 2**bits. Reserve the sign bit even
+    # when L is just below a power of two and the bound fills a byte.
+    signed_bits = bits + (min(len(x), len(y)) - 1).bit_length() + 1
+    width = (signed_bits + 7) // 8
+    size = len(x) + len(y) - 1
+    # A lone huge coefficient should not dictate thousands of padded slots.
+    if width * size > 65536 and width * size > sum(t.bit_length() for t in x + y):
+        return None
+
+    coefficients = unpack(pack(x, width) * pack(y, width), size, width)
+    return {
+        (((name, k),) if k else ()): Fraction(v, divisor)
+        for k, v in enumerate(coefficients)
+        if v
+    }
+
+
+def _box(
+    factors: tuple[tuple[Mapping[Monomial, Fraction], int], ...],
+) -> dict[Monomial, Fraction] | None:
+    """Return None for thin boxes, noncanonical monomials or excessive bit growth."""
+    degrees: dict[str, int] = {}
+    terms = []
+    divisor = bound = 1
+    for poly, e in factors:
+        if type(e) is not int or not 1 <= e <= 256:
+            return None
+        if not poly:
+            return {}
+        d = denominator(poly.values())
+        if d is None:
+            return None
+        maxima: dict[str, int] = {}
+        current = []
+        for monomial, q in poly.items():
+            last = None
+            for name, k in monomial:
+                if (
+                    type(name) is not str
+                    or type(k) is not int
+                    or k <= 0
+                    or (last is not None and name <= last)
+                ):
+                    return None
+                maxima[name] = max(maxima.get(name, 0), k)
+                last = name
+            current.append((monomial, scaled(q, d)))
+        for name, k in maxima.items():
+            degrees[name] = degrees.get(name, 0) + e * k
+        norm = sum(abs(t) for _, t in current)
+        if not norm or e * max(norm.bit_length(), d.bit_length()) > 8192:
+            return None
+        divisor *= d**e
+        bound *= norm**e
+        terms.append((current, e))
+    # radices cover even the extreme degree of the full product. Only
+    # perform box arithmetic when there is a reasonable chance of reuse.
+    names = sorted(degrees)
+    stride: dict[str, int] = {}
+    size = 1
+    for name in names:
+        stride[name] = size
+        size *= degrees[name] + 1
+        if size > 32768:
+            return None
+    width = (bound.bit_length() + 1 + 7) // 8
+    available = prod(comb(len(t) + e - 1, e) for t, e in terms)
+    if width * size > 65536 or size > 8 * available:
+        return None
+    product = 1
+    for current, e in terms:
+        by_index = {sum(k * stride[name] for name, k in mon): v for mon, v in current}
+        data = [0] * (max(by_index) + 1)
+        for i, v in by_index.items():
+            data[i] = v
+        product *= pack(data, width) ** e
+    result = {}
+    for i, v in enumerate(unpack(product, size, width)):
+        if v:
+            key = tuple(
+                (name, index)
+                for name in names
+                if (index := i // stride[name] % (degrees[name] + 1))
+            )
+            result[key] = Fraction(v, divisor)
+    return result
+
+
 def _times(left: Monomial, right: Monomial) -> Monomial:
+    if len(left) <= 1 and len(right) <= 1:
+        if not left or not right:
+            return left or right
+        (x, a), (y, b) = left[0], right[0]
+        if x == y:
+            return ((x, a + b),)
+        return left + right if x < y else right + left
     powers = dict(left)
     for name, power in right:
         powers[name] = powers.get(name, 0) + power
@@ -45,9 +183,9 @@ class Polynomial:
 
     def __init__(self, terms: Mapping[Monomial, Fraction] | None = None) -> None:
         kept = {
-            monomial: Fraction(value)
+            monomial: value if type(value) is Fraction else Fraction(value)
             for monomial, value in (terms or {}).items()
-            if value != 0
+            if (value.numerator if type(value) is Fraction else value != 0)
         }
         self.terms: Final[dict[Monomial, Fraction]] = kept
 
@@ -105,7 +243,7 @@ class Polynomial:
             return NotImplemented
         total = dict(self.terms)
         for monomial, value in right.terms.items():
-            total[monomial] = total.get(monomial, Fraction(0)) + value
+            total[monomial] = total[monomial] + value if monomial in total else value
         return Polynomial(total)
 
     __radd__ = __add__
@@ -129,12 +267,32 @@ class Polynomial:
         right = self._coerce(other)
         if right is None:
             return NotImplemented
+        return Polynomial(self._product_terms(right))
+
+    def _product_terms(self, right: Polynomial) -> dict[Monomial, Fraction]:
+        """Return a fresh accumulator, including possible cancelling terms."""
+        if min(len(self.terms), len(right.terms)) >= 8:
+            dense = _dense_product(self.terms, right.terms)
+            if dense is not None:
+                return dense
+            if len(self.terms) * len(right.terms) >= 96:
+                box = _box(((self.terms, 1), (right.terms, 1)))
+                if box is not None:
+                    return box
         total: dict[Monomial, Fraction] = {}
         for first, a in self.terms.items():
             for second, b in right.terms.items():
                 monomial = _times(first, second)
-                total[monomial] = total.get(monomial, Fraction(0)) + a * b
-        return Polynomial(total)
+                if a.numerator == a.denominator:
+                    value = b
+                elif b.numerator == b.denominator:
+                    value = a
+                else:
+                    value = a * b
+                total[monomial] = (
+                    total[monomial] + value if monomial in total else value
+                )
+        return total
 
     __rmul__ = __mul__
 
@@ -146,9 +304,33 @@ class Polynomial:
     def __pow__(self, exponent: object) -> Polynomial:
         if type(exponent) is not int or exponent < 0:
             return NotImplemented
-        result = Polynomial.constant(1)
-        for _ in range(exponent):
-            result = result * self
+        if not exponent:
+            return Polynomial.constant(1)
+        if not self.terms or exponent == 1:
+            return Polynomial(self.terms)
+        if len(self.terms) == 1:
+            monomial, q = next(iter(self.terms.items()))
+            if all(type(k) is int and k > 0 for _, k in monomial) and all(
+                a[0] < b[0] for a, b in pairwise(monomial)
+            ):
+                return Polynomial(
+                    {tuple((name, k * exponent) for name, k in monomial): q**exponent}
+                )
+        if exponent >= 4:
+            packed = _box(((self.terms, exponent),))
+            if packed is not None:
+                return Polynomial(packed)
+        # Commutative polynomials can be squared. On thin multivariate
+        # supports, multiplying by a short base avoids two dense intermediates.
+        result = self
+        if exponent >= 4 and len(self.variables) == 1:
+            for bit in bin(exponent)[3:]:
+                result = result * result
+                if bit == "1":
+                    result = result * self
+        else:
+            for _ in range(exponent - 1):
+                result = result * self
         return result
 
     def subs(

@@ -31,19 +31,23 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import Final, TypeVar
 
+from anyalgebra._alternating import Cell as _Cell
+from anyalgebra._contraction import _Table, table_for, use_paired
+from anyalgebra._powers import left_power
 from anyalgebra.algebra.multilinear import (
     FiniteMultilinearStructure,
     StructureConstants,
-    evaluate_multilinear,
 )
 from anyalgebra.analysis.elementary import AnalysisBounds
-from anyalgebra.analysis.fingerprint import algebra_fingerprint
+from anyalgebra.analysis.fingerprint import _facts
 from anyalgebra.core.domains import QQ
 from anyalgebra.core.elements import SparseElement
 from anyalgebra.core.errors import AnyAlgebraError
 from anyalgebra.core.modules import Basis, FreeModule
 from anyalgebra.fixtures import composition
-from anyalgebra.polynomials import Polynomial
+from anyalgebra.multiplication import Multiplication
+from anyalgebra.polynomials import Monomial, Polynomial
+from anyalgebra.polynomials import _times as _monomial_product
 from anyalgebra.structures.evaluate import EvaluationResult
 from anyalgebra.structures.outcomes import Defined
 from anyalgebra.structures.terms import Term
@@ -199,13 +203,10 @@ class Element:
     @property
     def vector(self) -> tuple[Fraction, ...]:
         """Return the coordinates in basis order as exact fractions."""
-        found = {
-            index: Fraction(value.value.numerator, value.value.denominator)  # type: ignore[attr-defined]
-            for index, value in self.raw.coordinates().items()
-        }
-        return tuple(
-            found.get(index, Fraction(0)) for index in range(self.algebra.rank)
-        )
+        vector = [Fraction()] * self.algebra.rank
+        for index, value in self.raw.coordinates().items():
+            vector[index] = Fraction(value.value.numerator, value.value.denominator)  # type: ignore[attr-defined]
+        return tuple(vector)
 
     @property
     def coefficients(self) -> dict[str, Fraction]:
@@ -272,8 +273,7 @@ class Element:
         right = self._operand(other)
         if right is None:
             return NotImplemented
-        product = evaluate_multilinear(self.algebra.structure, self.raw, right.raw)
-        return Element(self.algebra, product)
+        return self.algebra._multiplication.multiply(self, right)
 
     def __rmul__(self, other: object) -> Element:
         if type(other) is int or isinstance(other, Fraction):
@@ -298,6 +298,10 @@ class Element:
     def __pow__(self, exponent: object) -> Element:
         if type(exponent) is not int or exponent < 1:
             raise EasyError("power", "a power needs an integer exponent of at least 1")
+        if exponent >= 3 and type(self) is Element and type(self.algebra) is Algebra:
+            raw = left_power(self.algebra.structure, self.raw, exponent)
+            if raw is not None:
+                return Element(self.algebra, raw)
         result = self
         for _ in range(exponent - 1):
             result = result * self
@@ -440,7 +444,7 @@ class Algebra:
 
     def coefficient(self, value: Scalar) -> object:
         """Return a Python number as an element of the coefficient domain."""
-        exact = Fraction(value)
+        exact = value if type(value) is Fraction else Fraction(value)
         return self.structure.module.domain.element(
             (exact.numerator, exact.denominator)
         )
@@ -529,6 +533,23 @@ class Algebra:
         target.update(named)
         return tuple(named)
 
+    @functools.cached_property
+    def _product_table(self) -> _Table:
+        return table_for(self.structure)
+
+    @functools.cached_property
+    def _multiplication(self) -> Multiplication:
+        return Multiplication(self)
+
+    def multiplication(self, method: str = "auto") -> Multiplication:
+        """Return the callable exact product used by * or select a method.
+
+        Selecting a method here leaves ordinary multiplication unchanged.
+        """
+        return (
+            self._multiplication if method == "auto" else Multiplication(self, method)
+        )
+
     # tables and reports
 
     def table(self, form: str = "sum", *, rules: bool = False) -> str:
@@ -546,7 +567,7 @@ class Algebra:
         """Return the coordinates of every product of two basis elements."""
         found = self._constants
         if found is None:
-            found = tuple(tuple((a * b).vector for b in self.basis) for a in self.basis)
+            found = self._product_table.dense()
             self._constants = found
         return found
 
@@ -562,18 +583,7 @@ class Algebra:
 
     def facts(self, *, max_work: int = 5_000_000) -> tuple[tuple[str, object], ...]:
         """Return the exact fingerprint as pairs of a title and a value."""
-        found = algebra_fingerprint(
-            self.structure, options=AnalysisBounds(max_elimination_work=max_work)
-        )
-        return (
-            ("dimension", found.dimension),
-            ("commutative", found.commutative),
-            ("associative", found.associative),
-            ("unit", found.unit_status),
-            ("center dimension", found.center_dimension),
-            ("nucleus dimension", found.nucleus_dimension),
-            ("derivation dimension", found.derivation_dimension),
-        )
+        return _facts(self.structure, AnalysisBounds(max_elimination_work=max_work))
 
     def report(self, *, max_work: int = 5_000_000) -> str:
         """Return the exact fingerprint of the algebra as a short text report.
@@ -633,7 +643,7 @@ Product = Mapping[str, Scalar] | str | int
 
 
 def _product_entries(
-    labels: tuple[str, ...], pair: tuple[str, str], value: Product
+    indices: dict[str, int], pair: tuple[str, str], value: Product
 ) -> dict[str, Fraction]:
     if isinstance(value, Mapping):
         found = {str(label): Fraction(number) for label, number in value.items()}
@@ -644,7 +654,7 @@ def _product_entries(
         found = {value.lstrip("+-"): Fraction(-1 if negative else 1)}
     else:
         raise EasyError("table", f"the product {pair} is not a label or a mapping")
-    unknown = sorted(set(found) - set(labels))
+    unknown = sorted(label for label in found if label not in indices)
     if unknown:
         raise EasyError("table", f"the product {pair} names unknown labels {unknown}")
     return found
@@ -698,11 +708,12 @@ def algebra(
         raise EasyError("table", "the basis labels must be distinct nonempty strings")
     if unit is not None and unit != _UNIT_LABEL and unit not in names:
         raise EasyError("unit", f"the unit {unit!r} is not one of the basis labels")
+    indices = {label: i for i, label in enumerate(names)}
     products: dict[tuple[str, str], dict[str, Fraction]] = {}
     for pair, value in table.items():
-        if len(pair) != 2 or pair[0] not in names or pair[1] not in names:
+        if len(pair) != 2 or pair[0] not in indices or pair[1] not in indices:
             raise EasyError("table", f"{pair!r} is not a pair of basis labels")
-        products[(pair[0], pair[1])] = _product_entries(names, pair, value)
+        products[(pair[0], pair[1])] = _product_entries(indices, pair, value)
     if unit is not None and unit in names:
         _fill_unit(name, unit, names, products)
     domain = QQ()
@@ -711,7 +722,7 @@ def algebra(
     for pair, found in products.items():
         for label, number in found.items():
             if number != 0:
-                key = (names.index(pair[0]), names.index(pair[1]), names.index(label))
+                key = (indices[pair[0]], indices[pair[1]], indices[label])
                 entries.append(
                     (key, domain.element((number.numerator, number.denominator)))
                 )
@@ -727,14 +738,26 @@ def algebra(
 # --- named operations --------------------------------------------------------
 
 
+def _paired(x: AnyElement, y: AnyElement, sign: int) -> AnyElement:
+    if type(x) is Element and type(y) is Element and x.algebra is y.algebra:
+        a = x.algebra
+        pair = a._multiplication._prepare(x, y)
+        if pair is not None and use_paired(a.rank, len(pair[0]) * len(pair[1])):
+            table = a._product_table.paired(sign)
+            return Element(a, table.product(a.structure.module, *pair))
+    if type(x) is Generic and type(y) is Generic and x.algebra is y.algebra:
+        return x._product(y, sign)
+    return x * y - y * x if sign == -1 else x * y + y * x
+
+
 def comm(x: AnyElement, y: AnyElement) -> AnyElement:
     """Return the commutator ``x*y - y*x``."""
-    return x * y - y * x
+    return _paired(x, y, -1)
 
 
 def anticomm(x: AnyElement, y: AnyElement) -> AnyElement:
     """Return the anticommutator ``x*y + y*x``."""
-    return x * y + y * x
+    return _paired(x, y, 1)
 
 
 def assoc(x: AnyElement, y: AnyElement, z: AnyElement) -> AnyElement:
@@ -1280,6 +1303,42 @@ def structure(
 # --- symbolic coefficients ---------------------------------------------------
 
 
+def _unit_monomials(values: dict[int, Polynomial]) -> dict[int, Monomial] | None:
+    """Return the powers when every active coordinate has coefficient one."""
+    result: dict[int, Monomial] = {}
+    for i, p in values.items():
+        if type(p) is not Polynomial or len(p.terms) != 1:
+            return None
+        powers, q = next(iter(p.terms.items()))
+        if type(q) is not Fraction or q.numerator != q.denominator:
+            return None
+        result[i] = powers
+    return result
+
+
+def _group_scalar_products(
+    table: _Table,
+    active: Iterator[tuple[int, int]],
+    x: dict[int, Polynomial],
+    y: dict[int, Polynomial],
+    ids: dict[int, int],
+) -> dict[tuple[int, int], _Cell]:
+    """Sum weights per output before expanding repeated polynomial products."""
+    groups: dict[tuple[int, int], dict[int, Fraction]] = {}
+    for i, j in active:
+        # Only the scalar coefficients commute. Look up the basis product
+        # in its original order even if the two polynomials are swapped.
+        u, v = ids[id(x[i])], ids[id(y[j])]
+        row = groups.setdefault((u, v) if u <= v else (v, u), {})
+        for k, c in table.cells[i, j]:
+            row[k] = row[k] + c if k in row else c
+    return {
+        pair: cell
+        for pair, row in groups.items()
+        if (cell := tuple((k, c) for k, c in row.items() if c))
+    }
+
+
 class Generic:
     """An element whose coordinates are polynomials in named symbols.
 
@@ -1350,20 +1409,77 @@ class Generic:
             return NotImplemented
         return left + (-self)
 
-    def _product(self, right: Generic) -> Generic:
-        constants = self.algebra.constants()
-        total: list[Polynomial] = [Polynomial() for _ in self.coordinates]
-        for i, a in enumerate(self.coordinates):
-            if not a:
-                continue
-            for j, b in enumerate(right.coordinates):
-                if not b:
-                    continue
-                term = a * b
-                for k, value in enumerate(constants[i][j]):
-                    if value != 0:
-                        total[k] = total[k] + term * value
-        return Generic(self.algebra, total)
+    def _product(self, right: Generic, sign: int = 0) -> Generic:
+        table = self.algebra._product_table
+        if sign:
+            table = table.paired(sign)
+        # Collect monomials in place and construct each output polynomial
+        # once. Scaling a product by a table coefficient leaves its powers
+        # intact, even when the same product contributes to several outputs.
+        totals: list[dict[Monomial, Fraction]] = [{} for _ in self.coordinates]
+        x = {i: a for i, a in enumerate(self.coordinates) if a}
+        y = {j: b for j, b in enumerate(right.coordinates) if b}
+        # For independent symbols the table entry itself is the coefficient.
+        # Equal monomials (e.g. a square) can still combine or cancel.
+        if len(x) * len(y) >= 16:
+            mx = _unit_monomials(x)
+            my = _unit_monomials(y) if mx is not None else None
+            if mx is not None and my is not None:
+                for i, j in table.active(x, y):
+                    key = _monomial_product(mx[i], my[j])
+                    for k, c in table.cells[i, j]:
+                        target = totals[k]
+                        target[key] = target[key] + c if key in target else c
+                return Generic(self.algebra, [Polynomial(t) for t in totals])
+        # Reuse expensive repeated coefficient products only within this
+        # call. Polynomial.terms is visible to callers and may change later.
+        ids: dict[int, int] = {}
+        products: dict[tuple[int, int], dict[Monomial, Fraction]] = {}
+        cells = table.cells
+        active = table.active(x, y)
+        budget = 4096
+        if len(x) * len(y) >= 16 and any(len(p.terms) > 1 for p in x.values()):
+            values = (*x.values(), *y.values())
+            if all(type(p) is Polynomial for p in values):
+                unique: dict[Polynomial, int] = {}
+                for p in values:
+                    if id(p) not in ids:
+                        ids[id(p)] = unique.setdefault(p, len(unique))
+                count = len(unique)
+                # With heavy reuse, bound even a dense grouped table by the
+                # same local budget. Expand each surviving scalar pair once.
+                if (
+                    4 * count <= len(values)
+                    and count * (count + 1) // 2 * len(totals) <= budget
+                ):
+                    cells = _group_scalar_products(table, active, x, y, ids)
+                    active = iter(cells)
+                    x = y = dict(enumerate(unique))
+                    ids.clear()
+                elif count == len(values):
+                    ids.clear()
+        for i, j in active:
+            a, b = x[i], y[j]
+            if ids:
+                u, v = ids[id(a)], ids[id(b)]
+                pair = (u, v) if u <= v else (v, u)
+                if pair in products:
+                    term = products[pair]
+                else:
+                    term = a._product_terms(b)
+                    if len(term) <= budget:
+                        products[pair] = term
+                        budget -= len(term)
+            else:
+                term = a._product_terms(b)
+            for k, c in cells[i, j]:
+                target = totals[k]
+                for key, q in term.items():
+                    contribution = q if c == 1 else -q if c == -1 else c * q
+                    target[key] = (
+                        target[key] + contribution if key in target else contribution
+                    )
+        return Generic(self.algebra, [Polynomial(t) for t in totals])
 
     def __mul__(self, other: object) -> Generic:
         scalar = Polynomial._coerce(other)

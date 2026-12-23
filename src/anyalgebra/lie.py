@@ -22,6 +22,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import combinations, product
 
+from anyalgebra._alternating import Cell, alternating
+from anyalgebra._denominators import denominator, scaled, square_product
+from anyalgebra._lie_checks import jacobi, trace_gram, Entry
 from anyalgebra.easy import Algebra, EasyError, algebra
 
 Vector = tuple[Fraction, ...]
@@ -145,6 +148,9 @@ def _accumulate(
 def _multiply(a: Matrix, b: Matrix) -> Matrix:
     size = len(a)
     left, right = _sparse(a), _sparse(b)
+    exact = square_product(left, right, commutator=False)
+    if exact is not None:
+        return exact
     found = []
     for i in range(size):
         total: dict[int, Fraction] = {}
@@ -155,6 +161,9 @@ def _multiply(a: Matrix, b: Matrix) -> Matrix:
 
 def _sparse_commutator(a: SparseRows, b: SparseRows) -> Matrix:
     """Return ``ab - ba`` from the sparse rows of both, skipping every zero."""
+    exact = square_product(a, b, commutator=True)
+    if exact is not None:
+        return exact
     size = len(a)
     found = []
     for i in range(size):
@@ -252,11 +261,20 @@ class LieAlgebra:
                     "shape", f"the bracket ({i}, {j}) does not fit the dimension"
                 )
             self._table[i][j] = vector
-        for i, j in product(range(dimension), repeat=2):
-            if self._table[i][j] != tuple(-value for value in self._table[j][i]):
-                raise EasyError(
-                    "bracket", f"the bracket is not antisymmetric at ({i}, {j})"
-                )
+        self._cells: dict[tuple[int, int], Cell] = {}
+        for i in range(dimension):
+            for j in range(i, dimension):
+                upper, lower = self._table[i][j], self._table[j][i]
+                if upper is zero and lower is zero:
+                    continue
+                if upper != tuple(-value for value in lower):
+                    raise EasyError(
+                        "bracket", f"the bracket is not antisymmetric at ({i}, {j})"
+                    )
+                cell = tuple((k, c) for k, c in enumerate(upper) if c)
+                if cell:
+                    self._cells[i, j] = cell
+                    self._cells[j, i] = tuple((k, lower[k]) for k, _ in cell)
         self.matrices = None if matrices is None else tuple(matrices)
         self._killing: Matrix | None = None
 
@@ -270,6 +288,14 @@ class LieAlgebra:
         self, u: Sequence[int | Fraction], v: Sequence[int | Fraction]
     ) -> Vector:
         """Return the bracket of two coordinate vectors."""
+        if (
+            isinstance(u, Sequence)
+            and isinstance(v, Sequence)
+            and len(u) == len(v) == self.dimension
+            and all(type(a) in (int, Fraction) for a in u)
+            and all(type(b) in (int, Fraction) for b in v)
+        ):
+            return alternating(u, v, self._cells)
         total = [Fraction(0)] * self.dimension
         for i, a in enumerate(u):
             if a:
@@ -286,17 +312,28 @@ class LieAlgebra:
 
     def jacobi_failure(self) -> tuple[int, int, int] | None:
         """Return the first basis triple where the Jacobi identity fails, if any."""
-        unit = [
-            tuple(Fraction(int(i == k)) for k in range(self.dimension))
-            for i in range(self.dimension)
-        ]
+        cells = self._cells
+        if not cells:
+            return None
+        if self.dimension >= 5:
+            d = denominator(c for cell in cells.values() for _, c in cell)
+            if d is not None:
+                table = [
+                    [
+                        tuple((k, scaled(c, d)) for k, c in cells.get((i, j), ()))
+                        for j in range(self.dimension)
+                    ]
+                    for i in range(self.dimension)
+                ]
+                return jacobi(table, generate=True).failure
         for i, j, k in combinations(range(self.dimension), 3):
-            terms = (
-                self.bracket(unit[i], self._table[j][k]),
-                self.bracket(unit[j], self._table[k][i]),
-                self.bracket(unit[k], self._table[i][j]),
-            )
-            if any(a + b + c for a, b, c in zip(*terms, strict=True)):
+            total: dict[int, Fraction] = {}
+            for a, b, c in ((i, j, k), (j, k, i), (k, i, j)):
+                for m, factor in cells.get((b, c), ()):
+                    for n, value in cells.get((a, m), ()):
+                        term = factor * value
+                        total[n] = total[n] + term if n in total else term
+            if any(total.values()):
                 return (i, j, k)
         return None
 
@@ -317,30 +354,11 @@ class LieAlgebra:
         """
         if self._killing is not None:
             return self._killing
-        size = self.dimension
-        # entries[i] lists (k, m, c) with [x_i, x_m] = ... + c x_k, and
-        # lookup[j][(a, b)] is the coefficient of x_b in [x_j, x_a].
-        entries = [
-            [
-                (k, m, c)
-                for m in range(size)
-                for k, c in enumerate(self._table[i][m])
-                if c
-            ]
-            for i in range(size)
-        ]
-        lookup = [{(m, k): c for k, m, c in row} for row in entries]
-        form = [[Fraction(0)] * size for _ in range(size)]
-        for i in range(size):
-            for j in range(i, size):
-                other = lookup[j]
-                value = Fraction(0)
-                for k, m, c in entries[i]:
-                    d = other.get((k, m))
-                    if d is not None:
-                        value += c * d
-                form[i][j] = form[j][i] = value
-        self._killing = tuple(tuple(row) for row in form)
+        entries: list[list[Entry]] = [[] for _ in range(self.dimension)]
+        for (i, j), cell in self._cells.items():
+            for k, c in cell:
+                entries[i].append((k, j, c))
+        self._killing = trace_gram(entries)
         return self._killing
 
     def killing_signature(self) -> tuple[int, int, int]:
@@ -491,24 +509,27 @@ def from_algebra(
     """
     if bracket not in ("product", "commutator"):
         raise EasyError("bracket", "bracket must be 'product' or 'commutator'")
-    table = source.constants()
+    table = source._product_table
+    if bracket == "commutator":
+        table = table.paired(-1)
     size = source.rank
     labels = source.labels
     brackets: dict[tuple[int, int], Vector] = {}
-    for i, j in product(range(size), repeat=2):
-        value = table[i][j]
-        if bracket == "commutator":
-            value = tuple(a - b for a, b in zip(value, table[j][i], strict=True))
-        brackets[(i, j)] = value
-    for i, j in combinations(range(size), 2):
-        if brackets[(i, j)] != tuple(-value for value in brackets[(j, i)]):
+    zero = Fraction()
+    for key, cell in table.cells.items():
+        vector = [zero] * size
+        for k, coefficient in cell:
+            vector[k] = coefficient
+        brackets[key] = tuple(vector)
+    for i, j in sorted({(min(i, j), max(i, j)) for i, j in brackets if i != j}):
+        if brackets.get((i, j)) != tuple(-value for value in brackets.get((j, i), ())):
             raise EasyError(
                 "bracket",
                 f"{source.name} is not antisymmetric: "
                 f"{labels[i]}*{labels[j]} is not -{labels[j]}*{labels[i]}",
             )
     for i in range(size):
-        if any(brackets[(i, i)]):
+        if (i, i) in brackets:
             raise EasyError(
                 "bracket",
                 f"{source.name} is not antisymmetric: {labels[i]}*{labels[i]} != 0",

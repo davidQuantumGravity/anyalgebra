@@ -7,19 +7,20 @@
 
 ## Later releases
 
-The source now reports development version `0.1.11`. The tags `v0.1.8`, `v0.1.9` and
+The tags `v0.1.8`, `v0.1.9` and
 `v0.1.10` were made on 2026-10-10. Together they add the convenience layer,
 the family modules, the interface work, Lie structure theory, and
-representations with branching, on top of the milestone below. The untagged
-v0.1.11 work completes the exceptional complex maximal-subalgebra catalog,
-adds interactive branching-path exploration, generates the infinite
+representations with branching, on top of the milestone below. Version
+0.1.11, released on 2026-12-22, completes the exceptional complex
+maximal-subalgebra catalog, adds interactive branching-path exploration, generates the infinite
 classical square and form-tensor families, and reproduces the abnormal special
 irreducible catalog through ambient rank fifteen. It also adds complete
 real-form compatibility rows for compact E8, E8(8), and E8(-24), plus compact
-target generation for other simple sources; the
-[changelog](../CHANGELOG.md) lists them. From `0.1.11` on, each version tag
-is also published on PyPI (`python -m pip install anyalgebra`) and archived
-on Zenodo with a DOI.
+target generation for other simple sources. Version 0.1.12 makes exact
+multiplication, elimination, Lie, representation and census computations do
+less repeated work, with the same exact results; the
+[changelog](../CHANGELOG.md) lists the changes. From `0.1.11` on, each version
+tag is also published on PyPI (`python -m pip install anyalgebra`).
 
 Package versions name what can be installed, and the
 [README](../README.md#version-numbers) states what each kind of release
@@ -51,7 +52,7 @@ tests that audit internal records skipped with an explicit reason.
 
 | Status dimension | Current state | Evidence or meaning |
 |---|---|---|
-| Source version at the checkpoint | `0.1.0` | `src/anyalgebra/_version.py` then; development version `0.1.11` now |
+| Source version at the checkpoint | `0.1.0` | `src/anyalgebra/_version.py` then; version `0.1.12` now |
 | Closed source scope | 60 of 60 v0.1 tasks accepted | `V01-060` passed the aggregate readiness gate |
 | Historical v0.0.1 coverage | 14,578/14,578 statements and 4,960/4,960 branches | Frozen 60-file historical ledger remains valid |
 | Current standalone full suite | **2,807 passed, 2 skipped** in 647.05 seconds | Run with AlgMul and research paths deliberately set to nonexistent locations; skips are Windows symlink capability controls |

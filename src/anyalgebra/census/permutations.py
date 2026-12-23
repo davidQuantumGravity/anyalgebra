@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import permutations, product
+from itertools import permutations
+from math import factorial
 
 from anyalgebra.core.errors import AnyAlgebraError
 
@@ -127,38 +129,95 @@ class CarrierPermutation:
         return f"CarrierPermutation(size={len(self.images)})"
 
 
-def generate_allowed_permutations(
+def _ordered(
     policy: EquivalencePolicy,
-) -> tuple[CarrierPermutation, ...]:
-    """Generate exactly the declared group, sorted by complete image tuples."""
+    colors: tuple[tuple[int, ...], tuple[int, ...]] | None = None,
+) -> tuple[int, Iterator[CarrierPermutation]]:
+    """Stream complete image tuples in lexicographic order.
+
+    Intersect each movable sort block with the requested source and target
+    colors. Equal block sizes give independent factorial counts, including
+    when a search stops after its first witness.
+    """
     checked = _policy(policy)
-    if checked.kind == "literal":
-        return (CarrierPermutation.identity(checked),)
     if checked.permutation_count > MAX_GENERATED_PERMUTATIONS:
         raise PermutationGenerationError(
             field="permutation_count",
             reason="generation safety limit exceeded",
             requested=checked.permutation_count,
         )
+    n = checked.carrier_size
     fixed = set(checked.fixed_elements)
-    block_sources = tuple(
-        tuple(element for element in block.elements if element not in fixed)
-        for block in checked.sort_blocks
-    )
-    choices = tuple(tuple(permutations(source)) for source in block_sources)
-    image_records: list[tuple[int, ...]] = []
-    for block_images in product(*choices):
-        images = list(range(checked.carrier_size))
-        for sources, targets in zip(block_sources, block_images, strict=True):
-            for source, target in zip(sources, targets, strict=True):
-                images[source] = target
-        image_records.append(tuple(images))
-    ordered = tuple(sorted(image_records))
-    if len(ordered) != checked.permutation_count:
+    blocks = [
+        tuple(i for i in b.elements if i not in fixed) for b in checked.sort_blocks
+    ]
+    count = 1
+    for block in blocks:
+        count *= factorial(len(block))
+    if count != checked.permutation_count:
         raise PermutationGenerationError(
             field="permutation_count", reason="constructive count mismatch"
         )
-    return tuple(CarrierPermutation._create(checked, images) for images in ordered)
+    if colors is None:
+        left = right = (0,) * n
+    else:
+        left, right = colors
+        if any(left[i] != right[i] for i in fixed):
+            return 0, iter(())
+    choices: dict[int, tuple[int, ...]] = {}
+    images = list(range(n))
+    count = 1
+    for block in blocks:
+        targets: dict[int, list[int]] = {}
+        sources: dict[int, list[int]] = {}
+        for i in block:
+            targets.setdefault(right[i], []).append(i)
+            sources.setdefault(left[i], []).append(i)
+        for color, indices in sources.items():
+            options = tuple(sorted(targets.get(color, ())))
+            if len(options) != len(indices):
+                return 0, iter(())
+            count *= factorial(len(options))
+            if len(options) == 1:
+                images[indices[0]] = options[0]
+            else:
+                for i in indices:
+                    choices[i] = options
+    if not choices:
+        return 1, iter((CarrierPermutation._create(checked, tuple(images)),))
+    if len(choices) == n and len(choices[0]) == n:
+        return count, (
+            CarrierPermutation._create(checked, p) for p in permutations(range(n))
+        )
+    movable = sorted(choices)
+    used: set[int] = set()
+
+    def visit(depth: int) -> Iterator[CarrierPermutation]:
+        if depth == len(movable):
+            yield CarrierPermutation._create(checked, tuple(images))
+            return
+        i = movable[depth]
+        for target in choices[i]:
+            if target not in used:
+                images[i] = target
+                used.add(target)
+                yield from visit(depth + 1)
+                used.remove(target)
+
+    return count, visit(0)
+
+
+def generate_allowed_permutations(
+    policy: EquivalencePolicy,
+) -> tuple[CarrierPermutation, ...]:
+    """Generate exactly the declared group, sorted by complete image tuples."""
+    count, values = _ordered(policy)
+    group = tuple(values)
+    if len(group) != count:
+        raise PermutationGenerationError(
+            field="permutation_count", reason="constructive count mismatch"
+        )
+    return group
 
 
 __all__ = (

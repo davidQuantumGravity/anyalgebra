@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
 
+from anyalgebra._matmul import _Prepared, matmul as _matmul, ordinary_entries
 from anyalgebra.easy import Algebra, EasyError, Element, Scalar
 
 Entry = Element | int | Fraction
@@ -28,7 +29,7 @@ Entry = Element | int | Fraction
 class Mat:
     """An exact rectangular matrix over one algebra handle."""
 
-    __slots__ = ("algebra", "columns", "entries", "rows")
+    __slots__ = ("_left", "_right", "algebra", "columns", "entries", "rows")
     __hash__ = None  # type: ignore[assignment]
 
     def __init__(self, algebra: Algebra, entries: Sequence[Sequence[Entry]]) -> None:
@@ -36,6 +37,8 @@ class Mat:
         if not rows or not rows[0] or any(len(row) != len(rows[0]) for row in rows):
             raise EasyError("shape", "a matrix needs equally long, nonempty rows")
         self.algebra = algebra
+        self._left: _Prepared | bool | None = None
+        self._right: _Prepared | bool | None = None
         self.entries = rows
         self.rows = len(rows)
         self.columns = len(rows[0])
@@ -108,6 +111,9 @@ class Mat:
             raise EasyError(
                 "shape", f"cannot multiply shapes {self.shape} and {right.shape}"
             )
+        result = _matmul(self, right)
+        if result is not None:
+            return Mat(self.algebra, result)
         zero = self.algebra.zero
         return Mat(
             self.algebra,
@@ -298,6 +304,22 @@ def jordan(x: Mat, y: Mat) -> Mat:
 
 def inner(x: Mat, y: Mat) -> Fraction:
     """Return the real part of ``trace(X Y^dagger)``, a symmetric rational form."""
+    signs = x.algebra.conjugation_signs
+    if (
+        signs is not None
+        and x.algebra.unit_index == 0
+        and x.algebra is y.algebra
+        and x.shape == y.shape
+        and ordinary_entries(x, y)
+    ):
+        # Only the scalar part of each diagonal entry contributes. Use
+        # the actual table, including indefinite forms and mixed cells.
+        project = x.algebra._product_table.summed_outputs(1)
+        total = Fraction()
+        for row, other in zip(x, y, strict=True):
+            for left, right in zip(row, other, strict=True):
+                total += project(left.raw, right.raw, signs)
+        return total
     value = (x @ y.dagger()).trace()
     index = x.algebra.unit_index
     if index is None:

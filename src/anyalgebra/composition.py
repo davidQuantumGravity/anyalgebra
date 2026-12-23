@@ -32,7 +32,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import product
+from typing import cast
 
+from anyalgebra import _constraints
+from anyalgebra._bilinear import IntCells
+from anyalgebra._denominators import clear, restore
+from anyalgebra._dickson import standard
+from anyalgebra._elimination import eliminate, integral
 from anyalgebra.easy import Algebra, EasyError, Element, algebra
 
 Table = dict[tuple[str, str], dict[str, Fraction]]
@@ -40,23 +46,21 @@ Table = dict[tuple[str, str], dict[str, Fraction]]
 
 def _table(source: Algebra) -> dict[tuple[int, int], tuple[Fraction, ...]]:
     return {
-        (i, j): (source.basis[i] * source.basis[j]).vector
-        for i in range(source.rank)
-        for j in range(source.rank)
+        (i, j): cell
+        for i, row in enumerate(source.constants())
+        for j, cell in enumerate(row)
     }
 
 
 def _build(
     name: str,
     labels: Sequence[str],
-    products: Mapping[tuple[int, int], Sequence[Fraction]],
+    products: Mapping[tuple[int, int], Mapping[int, Fraction]],
     signs: Sequence[int],
 ) -> Algebra:
     table: dict[tuple[str, str], dict[str, Fraction]] = {}
-    for (i, j), vector in products.items():
-        cell = {labels[k]: value for k, value in enumerate(vector) if value != 0}
-        if cell:
-            table[(labels[i], labels[j])] = cell
+    for (i, j), cell in products.items():
+        table[(labels[i], labels[j])] = {labels[k]: v for k, v in cell.items()}
     unit = "1" if "1" in labels else None
     plain = algebra(tuple(labels), table, name=name, unit=unit)
     return Algebra(plain.structure, name=name, unit=unit, conjugation_signs=signs)
@@ -64,7 +68,7 @@ def _build(
 
 def reals() -> Algebra:
     """Return the one-dimensional algebra of rational scalars."""
-    return _build("R", ("1",), {(0, 0): (Fraction(1),)}, (1,))
+    return _build("R", ("1",), {(0, 0): {0: Fraction(1)}}, (1,))
 
 
 def cayley_dickson(
@@ -85,25 +89,14 @@ def cayley_dickson(
         raise EasyError("involution", "the doubling parameter must not be zero")
     scale = Fraction(gamma)
     n = source.rank
-    old = _table(source)
-    products: dict[tuple[int, int], list[Fraction]] = {
-        (row, column): [Fraction(0)] * (2 * n)
-        for row in range(2 * n)
-        for column in range(2 * n)
-    }
-    for i, j in product(range(n), repeat=2):
-        # (e_i, 0)(e_j, 0) = (e_i e_j, 0)
-        for k, value in enumerate(old[(i, j)]):
-            products[(i, j)][k] += value
-        # (e_i, 0)(0, e_j) = (0, e_j e_i)
-        for k, value in enumerate(old[(j, i)]):
-            products[(i, n + j)][n + k] += value
-        # (0, e_i)(e_j, 0) = (0, e_i e_j*)
-        for k, value in enumerate(old[(i, j)]):
-            products[(n + i, j)][n + k] += signs[j] * value
-        # (0, e_i)(0, e_j) = (gamma e_j* e_i, 0)
-        for k, value in enumerate(old[(j, i)]):
-            products[(n + i, n + j)][k] += scale * signs[j] * value
+    products: dict[tuple[int, int], dict[int, Fraction]] = {}
+    # Each nonempty source cell contributes once to each quadrant. The
+    # second and fourth quadrants reverse the order of the basis pair.
+    for (i, j), cell in source._product_table.cells.items():
+        products[i, j] = dict(cell)
+        products[j, n + i] = {n + k: v for k, v in cell}
+        products[n + i, j] = {n + k: signs[j] * v for k, v in cell}
+        products[n + j, n + i] = {k: scale * signs[i] * v for k, v in cell}
     labels = ("1", *(f"e{index}" for index in range(1, 2 * n)))
     doubled_signs = (*signs, *(-1 for _ in range(n)))
     return _build(name, labels, products, doubled_signs)
@@ -144,6 +137,102 @@ def sedenions() -> Algebra:
     return cayley_dickson(octonions(), name="S")
 
 
+def _basis_sign(i: int, j: int) -> int:
+    """Sign of e_i e_j in the standard doubling, output index i XOR j."""
+    sign = 1
+    while i or j:
+        half = 1 << ((i | j).bit_length() - 1)
+        if j < half:
+            i -= half
+            if j:
+                sign = -sign
+        elif i < half:
+            i, j = j - half, i
+        else:
+            if j == half:
+                sign = -sign
+            i, j = j - half, i - half
+    return sign
+
+
+def cayley_dickson_product(
+    left: Sequence[int | Fraction], right: Sequence[int | Fraction]
+) -> tuple[Fraction, ...]:
+    """Multiply standard tower coordinates without building an algebra table.
+
+    Use equal positive power-of-two lengths in the basis of repeated
+    gamma=-1 doubling. Dense products from dimension 16 reuse transformed
+    diagonal products across the tower. Sparse products visit active pairs directly.
+    """
+    n = len(left)
+    if n != len(right) or n == 0 or n & (n - 1):
+        raise EasyError("coordinates", "lengths must be the same positive power of two")
+    integers = True
+    for operand in (left, right):
+        for t in operand:
+            if type(t) is not int:
+                if type(t) is not Fraction:
+                    raise EasyError(
+                        "coordinates", "coordinates must be integers or Fractions"
+                    )
+                integers = False
+    if integers and type(left) in (tuple, list) and type(right) in (tuple, list):
+        pairs = (n - left.count(0)) * (n - right.count(0))
+    else:
+        pairs = sum(map(bool, left)) * sum(map(bool, right))
+    if not pairs:
+        return (Fraction(),) * n
+    rule = standard(n)
+    if pairs >= rule.products:
+        if integers:
+            a_int, b_int = (
+                cast(tuple[int, ...], tuple(left)),
+                cast(tuple[int, ...], tuple(right)),
+            )
+            scaled_product = rule.apply(a_int, b_int)
+            if n >= 16:
+                # The tower has integral structure constants. The common
+                # transform divisor n/4 cancels exactly, even for negative
+                # outputs. Check the low bits before the arithmetic shift.
+                mask = rule.divisor - 1
+                shift = mask.bit_length()
+                result = []
+                for coefficient in scaled_product:
+                    if coefficient & mask:
+                        raise ArithmeticError("nonintegral Cayley-Dickson coordinate")
+                    result.append(Fraction(coefficient >> shift))
+                return tuple(result)
+            return restore(scaled_product, rule.divisor)
+        pair = clear(left, right)
+        if pair is not None:
+            x, y, d = pair
+            return restore(rule.apply(x, y), d * rule.divisor)
+    # Iterate the support directly. Converting every zero coordinate into
+    # a new Fraction is disproportionately expensive for long sparse vectors.
+    support = [(j, b) for j, b in enumerate(right) if b]
+    if 8 * pairs <= n:
+        # At most one output per active pair. Normalize only those slots
+        # instead of scanning and rebuilding a mostly empty result.
+        totals: dict[int, int | Fraction] = {}
+        for i, a in enumerate(left):
+            if a:
+                for j, b in support:
+                    k = i ^ j
+                    totals[k] = totals.get(k, 0) + _basis_sign(i, j) * a * b
+        values = [Fraction()] * n
+        for k, value in totals.items():
+            if value:
+                values[k] = Fraction(value)
+        return tuple(values)
+    out: list[int | Fraction] = [0] * n
+    for i, a in enumerate(left):
+        if a:
+            for j, b in support:
+                out[i ^ j] += _basis_sign(i, j) * a * b
+    zero = Fraction()
+    return tuple(Fraction(value) if value else zero for value in out)
+
+
 def tensor(left: Algebra, right: Algebra, *, name: str | None = None) -> Algebra:
     """Return the tensor product of two algebras with factor-wise product.
 
@@ -179,17 +268,14 @@ def tensor(left: Algebra, right: Algebra, *, name: str | None = None) -> Algebra
         raise EasyError(
             "table", "the factor labels do not give distinct product labels"
         )
-    first, second = _table(left), _table(right)
     width = right.rank
-    products: dict[tuple[int, int], list[Fraction]] = {}
-    for (p, (i, j)), (q, (k, m)) in product(enumerate(pairs), repeat=2):
-        cell = [Fraction(0)] * len(pairs)
-        for a, x in enumerate(first[(i, k)]):
-            if x != 0:
-                for b, y in enumerate(second[(j, m)]):
-                    if y != 0:
-                        cell[a * width + b] += x * y
-        products[(p, q)] = cell
+    products = {
+        (i * width + j, k * width + m): {
+            a * width + b: x * y for a, x in first for b, y in second
+        }
+        for (i, k), first in left._product_table.cells.items()
+        for (j, m), second in right._product_table.cells.items()
+    }
     both = _factor_signs(left, right, first=True, second=True)
     return _build(name or f"{left.name}x{right.name}", labels, products, both)
 
@@ -259,12 +345,32 @@ def _signs(source: Algebra, signs: Sequence[int] | None) -> tuple[int, ...]:
     return chosen
 
 
+def _exact_cells(source: Algebra) -> tuple[int, IntCells] | None:
+    if type(source) is not Algebra or source.structure.operation._native_type is None:
+        return None
+    table = source._product_table
+    return table.integral if table.denominator is not None else None
+
+
 def is_involution(source: Algebra, signs: Sequence[int] | None = None) -> bool:
     """Decide exactly whether the signs give an anti-automorphism of order two.
 
     The condition ``(x y)* = y* x*`` is bilinear, so the basis grid decides it.
     """
     chosen = _signs(source, signs)
+    if len(chosen) == source.rank and all(
+        type(v) is int and v in (1, -1) for v in chosen
+    ):
+        table = _exact_cells(source)
+        if table is not None:
+            _, cells = table
+            return all(
+                tuple((k, chosen[k] * c) for k, c in terms)
+                == tuple(
+                    (k, chosen[i] * chosen[j] * c) for k, c in cells.get((j, i), ())
+                )
+                for (i, j), terms in cells.items()
+            )
     return all(
         conjugate(a * b, chosen) == conjugate(b, chosen) * conjugate(a, chosen)
         for a, b in product(source.basis, repeat=2)
@@ -297,6 +403,9 @@ def is_automorphism(source: Algebra, images: Sequence[Element]) -> bool:
 
 
 def _rank(rows: list[list[Fraction]]) -> int:
+    raw = integral(rows)
+    if raw is not None:
+        return len(eliminate(raw))
     rank = 0
     for column in range(len(rows[0]) if rows else 0):
         pivot = next((r for r in range(rank, len(rows)) if rows[r][column] != 0), None)
@@ -330,6 +439,13 @@ def is_composition(source: Algebra) -> bool:
     The quartic identity is equivalent to its polarization
     ``<ac, bd> + <ad, bc> = 2 <a, b> <c, d>`` on all basis quadruples.
     """
+    signs, one = source.conjugation_signs, source.unit_index
+    if signs is not None and one is not None and all(type(v) is int for v in signs):
+        table = _exact_cells(source)
+        if table is not None:
+            answer = _constraints.composition(*table, signs, one)
+            if answer is not None:
+                return answer
     try:
         form = {
             (i, j): inner(a, b)
@@ -366,6 +482,10 @@ def is_alternative(source: Algebra) -> bool:
     Both laws are quadratic in ``x``; their linearizations on the basis grid
     are equivalent to them over the rationals.
     """
+    table = _exact_cells(source)
+    if table is not None:
+        probe = int(source.unit_index == 0 and source.rank > 1)
+        return _constraints.alternative(source.rank, table[1], probe)
     basis = source.basis
     return all(
         (a * b) * c + (b * a) * c == a * (b * c) + b * (a * c)
@@ -376,6 +496,13 @@ def is_alternative(source: Algebra) -> bool:
 
 def is_associative(source: Algebra) -> bool:
     """Decide exactly whether the product is associative."""
+    table = _exact_cells(source)
+    if table is not None:
+        cells = table[1]
+        return all(
+            not _constraints.associator_at(cells, i, j, k)
+            for i, j, k in product(range(source.rank), repeat=3)
+        )
     return all(
         (a * b) * c == a * (b * c) for a, b, c in product(source.basis, repeat=3)
     )
@@ -383,6 +510,10 @@ def is_associative(source: Algebra) -> bool:
 
 def is_commutative(source: Algebra) -> bool:
     """Decide exactly whether the product is commutative."""
+    table = _exact_cells(source)
+    if table is not None:
+        cells = table[1]
+        return all(cells.get((j, i)) == terms for (i, j), terms in cells.items())
     return all(a * b == b * a for a, b in product(source.basis, repeat=2))
 
 

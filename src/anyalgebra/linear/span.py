@@ -13,6 +13,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias, cast
 
+from anyalgebra._elimination import coordinates as _coordinates
+from anyalgebra._elimination import eliminate, integral
 from anyalgebra.core.domains import QQ, _RationalElement
 from anyalgebra.core.errors import AnyAlgebraError
 from anyalgebra.linear.matrix import Matrix, MatrixSpace
@@ -562,6 +564,15 @@ def closure(generators: object, declared_operation: object) -> ClosureReport:
             maximum=_MAX_CLOSURE_WORK,
         )
     coordinate_space = MatrixSpace(len(basis), 1, QQ())
+    # Tag each basis row with its original coordinate, then reuse the same
+    # elimination for all callback outputs. Keep the full separating-functional
+    # construction for the first product outside the span.
+    raw = (
+        integral((tuple(c.value for c in _flatten(v)) for v in basis), augment=True)
+        if len(basis) > 1
+        else None
+    )
+    reducer = eliminate(raw) if raw is not None else None
     decompositions: list[PairCoordinates] = []
     for left_index, left in enumerate(basis):
         for right_index, right in enumerate(basis):
@@ -584,6 +595,16 @@ def closure(generators: object, declared_operation: object) -> ClosureReport:
                     pair_count=pair_count,
                 )
             try:
+                if reducer is not None:
+                    _matrix(product, space, "target")
+                    values = tuple(x.value for x in _flatten(product))
+                    coords = _coordinates(reducer, values)
+                    if coords is not None:
+                        column = coordinate_space.element(tuple((v,) for v in coords))
+                        decompositions.append(
+                            PairCoordinates._create(left_index, right_index, column)
+                        )
+                        continue
                 result = span_decompose(product, basis)
             except SpanError as error:
                 return ClosureFailure._create(

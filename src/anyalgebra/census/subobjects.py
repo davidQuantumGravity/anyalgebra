@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 from itertools import product
 import json
+from math import comb
 from typing import NoReturn
 
 from anyalgebra.core.errors import AnyAlgebraError
@@ -210,7 +212,7 @@ def _partitions(size: int) -> tuple[Partition, ...]:
     return tuple(sorted(found, key=lambda partition: (-len(partition), partition)))
 
 
-def _preflight(core: CensusSpecCore, bounds: FiniteSubobjectBounds) -> None:
+def _preflight(core: CensusSpecCore, bounds: FiniteSubobjectBounds) -> int:
     size = core.carrier_size
     if size > bounds.max_carrier_size:
         raise FiniteSubobjectAnalysisError(
@@ -218,10 +220,7 @@ def _preflight(core: CensusSpecCore, bounds: FiniteSubobjectBounds) -> None:
         )
     subset_count = (1 << size) - 1
     partition_count = _bell_number(size)
-    closure_checks = sum(
-        len(tuple(index for index in range(size) if mask & (1 << index))) ** core.arity
-        for mask in range(1, 1 << size)
-    )
+    closure_checks = sum(comb(size, k) * k**core.arity for k in range(1, size + 1))
     tuple_count = size**core.arity
     compatibility_upper_bound = partition_count * tuple_count * tuple_count
     checks = (
@@ -239,6 +238,32 @@ def _preflight(core: CensusSpecCore, bounds: FiniteSubobjectBounds) -> None:
             raise FiniteSubobjectAnalysisError(
                 field="bounds", reason=f"declared {name} bound exceeded"
             )
+    return partition_count
+
+
+_Layout = tuple[Partition, tuple[int, ...], tuple[int, ...]]
+
+
+def _layout(size: int, arity: int, partition: Partition) -> _Layout:
+    """Class of each element and each input tuple, in table order."""
+    classes = [0] * size
+    for block_index, block in enumerate(partition):
+        for element in block:
+            classes[element] = block_index
+    # Equal indices mean componentwise equivalent inputs, including the
+    # single empty tuple for a nullary operation.
+    width = len(partition)
+    indices = [0]
+    for _ in range(arity):
+        indices = [prefix * width + digit for prefix in indices for digit in classes]
+    return partition, tuple(classes), tuple(indices)
+
+
+@lru_cache(maxsize=4)
+def _small_layouts(size: int, arity: int) -> tuple[_Layout, ...]:
+    # The layout depends on the carrier shape alone. Retain no operation
+    # outputs, classifications or receipts between calls.
+    return tuple(_layout(size, arity, p) for p in _partitions(size))
 
 
 def analyze_finite_subobjects(
@@ -249,7 +274,7 @@ def analyze_finite_subobjects(
 ) -> FiniteSubobjectAnalysis:
     """Enumerate every nonempty closed subset and compatible partition."""
     checked_core, checked_outputs, bounds = _validated(core, outputs, options)
-    _preflight(checked_core, bounds)
+    partition_count = _preflight(checked_core, bounds)
     size = checked_core.carrier_size
     arity = checked_core.arity
     closed: list[tuple[int, ...]] = []
@@ -265,26 +290,23 @@ def analyze_finite_subobjects(
 
     congruences: list[Partition] = []
     compatibility_checks = 0
-    carrier_tuples = tuple(product(range(size), repeat=arity))
-    partitions = _partitions(size)
-    for partition in partitions:
-        classes = {
-            element: block_index
-            for block_index, block in enumerate(partition)
-            for element in block
-        }
+    layouts = (
+        _small_layouts(size, arity)
+        if partition_count * (size + len(checked_outputs)) <= 16_384
+        else (_layout(size, arity, p) for p in _partitions(size))
+    )
+    for partition, classes, indices in layouts:
+        groups: list[list[int]] = [[] for _ in range(len(partition) ** arity)]
+        for key, output in zip(indices, checked_outputs, strict=True):
+            groups[key].append(classes[output])
         compatible = True
-        for left in carrier_tuples:
-            for right in carrier_tuples:
-                if all(
-                    classes[left[index]] == classes[right[index]]
-                    for index in range(arity)
-                ):
-                    compatible &= (
-                        classes[_apply(checked_outputs, size, left)]
-                        == classes[_apply(checked_outputs, size, right)]
-                    )
-                    compatibility_checks += 1
+        for group in groups:
+            # Visit every compatible ordered pair, even after a mismatch.
+            # list.count compares one output class with the whole group.
+            length = len(group)
+            pairs = length * length
+            compatible &= sum(map(group.count, group)) == pairs
+            compatibility_checks += pairs
         if compatible:
             congruences.append(partition)
 
@@ -310,7 +332,7 @@ def analyze_finite_subobjects(
         ),
         ("subset_candidates_examined", (1 << size) - 1),
         ("closure_assignments_checked", closure_checks),
-        ("partition_candidates_examined", len(partitions)),
+        ("partition_candidates_examined", partition_count),
         ("compatibility_pairs_checked", compatibility_checks),
         ("complete", True),
         ("algorithm", "anyalgebra.finite_carrier_subobjects_exhaustive"),

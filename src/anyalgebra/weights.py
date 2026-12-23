@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from functools import cached_property
 
+from anyalgebra._lattice import Lattice
 from anyalgebra.easy import EasyError
 from anyalgebra.lie import RationalVector, RootSystem, _readable, inverse
 
@@ -34,11 +35,6 @@ Number = int | Fraction
 
 def _weight(values: Iterable[Number]) -> Weight:
     return RationalVector(values)
-
-
-def _shown(character: Mapping[Weight, int]) -> Character:
-    """Return a character whose weights print readably, such as ``(1, 0, -1)``."""
-    return {_readable(weight): count for weight, count in character.items()}
 
 
 def smith_normal_form(
@@ -292,9 +288,19 @@ class LieType:
                 return current, sign
             current, sign = self._reflect(current, index), -sign
 
+    @cached_property
+    def _lattice(self) -> Lattice:
+        return Lattice(self)
+
     def orbit(self, weight: Sequence[Number]) -> tuple[Weight, ...]:
         """Return the Weyl group orbit of a weight."""
         start = _weight(weight)
+        r = self.semisimple_rank
+        if len(start) == self.rank and all(q.denominator == 1 for q in start[:r]):
+            top, _ = self._lattice.fold(tuple(map(int, start[:r])))
+            return tuple(
+                RationalVector(w + start[r:]) for w in self._lattice.orbit(top)
+            )
         found = {start}
         layer = [start]
         while layer:
@@ -315,83 +321,24 @@ class LieType:
 
     def height(self, weight: Sequence[Number]) -> Fraction:
         """Return the sum of the coefficients of a weight in the simple roots."""
-        size = self.semisimple_rank
-        return sum(
-            (
-                Fraction(weight[i]) * self.inverse_cartan[i][j]
-                for i in range(size)
-                for j in range(size)
-            ),
-            Fraction(0),
+        return (
+            sum((Fraction(weight[i]) * c for i, c in self._lattice.height), Fraction())
+            / self._lattice.scale
         )
 
     # representations
 
     def dimension(self, highest: Sequence[Number]) -> int:
         """Return the dimension of an irreducible representation (Weyl)."""
-        weight = self._highest(highest)
-        shifted = tuple(a + b for a, b in zip(weight, self.rho, strict=True))
-        numerator = denominator = Fraction(1)
-        for coefficients, _ in self.positive_roots:
-            numerator *= self._pair(shifted, coefficients)
-            denominator *= self._pair(self.rho, coefficients)
-        value = numerator / denominator
-        assert value.denominator == 1
-        return int(value)
+        return self._lattice.dimension(highest)
 
     def dominant_character(self, highest: Sequence[Number]) -> Character:
         """Return the dominant weights of a representation with multiplicities."""
-        top = self._highest(highest)
-        cached = self._cache.get(top)
-        if cached is not None:
-            return cached
-        dominant = {top}
-        layer = [top]
-        while layer:
-            following = []
-            for current in layer:
-                for _, labels in self.positive_roots:
-                    lower = tuple(a - b for a, b in zip(current, labels, strict=True))
-                    if self.is_dominant(lower) and lower not in dominant:
-                        dominant.add(lower)
-                        following.append(lower)
-            layer = following
-        shifted = tuple(a + b for a, b in zip(top, self.rho, strict=True))
-        norm = self.inner(shifted, shifted)
-        found: Character = {top: 1}
-        for weight in sorted(dominant, key=self.height, reverse=True):
-            if weight == top:
-                continue
-            moved = tuple(a + b for a, b in zip(weight, self.rho, strict=True))
-            denominator = norm - self.inner(moved, moved)
-            total = Fraction(0)
-            for coefficients, labels in self.positive_roots:
-                current = weight
-                while True:
-                    current = tuple(a + b for a, b in zip(current, labels, strict=True))
-                    multiplicity = found.get(self._to_dominant(current)[0])
-                    if multiplicity is None:
-                        break
-                    total += 2 * multiplicity * self._pair(current, coefficients)
-            value = total / denominator
-            assert value.denominator == 1
-            if value:
-                found[weight] = int(value)
-        found = _shown(found)
-        self._cache[top] = found
-        return found
-
-    @cached_property
-    def _cache(self) -> dict[Weight, Character]:
-        return {}
+        return self._lattice.character(highest, dominant=True)
 
     def character(self, highest: Sequence[Number]) -> Character:
         """Return every weight of a representation with its multiplicity."""
-        found: Character = {}
-        for weight, multiplicity in self.dominant_character(highest).items():
-            for image in self.orbit(weight):
-                found[image] = multiplicity
-        return found
+        return self._lattice.character(highest)
 
     def decompose(self, character: Mapping[Weight, int]) -> Character:
         """Return the irreducible content of a Weyl-invariant set of weights.
@@ -405,9 +352,32 @@ class LieType:
             if multiplicity and self.is_dominant(weight)
         }
         found: Character = {}
-        while remaining:
-            top = max(remaining, key=lambda weight: (self.height(weight), weight))
-            count = remaining[top]
+        if self.semisimple_rank == 1:
+            # On each A1 string, m(n) counts every summand of the same
+            # parity with highest label >= n and identical U1 charges.
+            # A missing lower rung is invalid even if it is absent from
+            # the input, so check both ends of each difference.
+            for top in sorted(remaining, reverse=True):
+                label, charges = top[0], top[1:]
+                if label.denominator != 1:
+                    raise EasyError("character", "the weights do not form a character")
+                self.check(top)
+                n = int(label)
+                count = remaining[top] - remaining.get((Fraction(n + 2), *charges), 0)
+                if count < 0 or (
+                    n >= 2 and (Fraction(n - 2), *charges) not in remaining
+                ):
+                    raise EasyError("character", "the weights do not form a character")
+                if count:
+                    found[_readable(top)] = count
+            return found
+        # Every other dominant weight in an irreducible has strictly lower
+        # height. A valid input already contains all those weights, so sort
+        # once and skip the ones removed by previous subtractions.
+        for top in sorted(remaining, key=lambda w: (self.height(w), w), reverse=True):
+            count = remaining.get(top, 0)
+            if not count:
+                continue
             if count < 0 or any(
                 v.denominator != 1 for v in top[: self.semisimple_rank]
             ):
@@ -415,6 +385,8 @@ class LieType:
             found[_readable(top)] = count
             for weight, multiplicity in self.dominant_character(top).items():
                 left = remaining.get(weight, 0) - count * multiplicity
+                if left < 0:
+                    raise EasyError("character", "the weights do not form a character")
                 if left:
                     remaining[weight] = left
                 else:
@@ -423,43 +395,12 @@ class LieType:
 
     def tensor(self, first: Sequence[Number], second: Sequence[Number]) -> Character:
         """Return the irreducible content of a tensor product (Klimyk)."""
-        a, b = self._highest(first), self._highest(second)
-        if self.dimension(a) < self.dimension(b):
-            a, b = b, a
-        found: Character = {}
-        for weight, multiplicity in self.character(b).items():
-            moved = tuple(
-                x + y + z for x, y, z in zip(a, weight, self.rho, strict=True)
-            )
-            dominant, sign = self._to_dominant(moved)
-            if any(value == 0 for value in dominant[: self.semisimple_rank]):
-                continue
-            top = tuple(x - y for x, y in zip(dominant, self.rho, strict=True))
-            found[top] = found.get(top, 0) + sign * multiplicity
-        return {_readable(weight): count for weight, count in found.items() if count}
+        return self._lattice.tensor(first, second)
 
     def _power(self, highest: Sequence[Number], degree: int, sign: int) -> Character:
         if type(degree) is not int or degree < 0:
             raise EasyError("weight", "the degree must be a nonnegative integer")
-        base = self.character(highest)
-        adams = [
-            {tuple(k * v for v in weight): m for weight, m in base.items()}
-            for k in range(degree + 1)
-        ]
-        zero = _weight([0] * self.rank)
-        powers: list[dict[Weight, Fraction]] = [{zero: Fraction(1)}]
-        for k in range(1, degree + 1):
-            total: dict[Weight, Fraction] = {}
-            for i in range(1, k + 1):
-                factor = Fraction(sign ** (i - 1), k)
-                for u, m in adams[i].items():
-                    for w, n in powers[k - i].items():
-                        key = tuple(x + y for x, y in zip(u, w, strict=True))
-                        total[key] = total.get(key, Fraction(0)) + factor * m * n
-            powers.append(total)
-        return self.decompose(
-            {weight: int(value) for weight, value in powers[degree].items() if value}
-        )
+        return self._lattice.power(highest, degree, sign)
 
     def symmetric_power(self, highest: Sequence[Number], degree: int) -> Character:
         """Return the irreducible content of a symmetric power."""

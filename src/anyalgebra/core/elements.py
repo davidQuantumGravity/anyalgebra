@@ -12,11 +12,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType, NotImplementedType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from .coercions import CoercionGraph, CoercionPlan
-from .domains import ZZ, Domain, DomainElement
+from .domains import QQ, ZZ, Domain, DomainElement, _IntegerElement, _RationalElement
 from .errors import AnyAlgebraError
+from .rational import Rational
 
 if TYPE_CHECKING:
     from .modules import FreeModule
@@ -220,6 +221,44 @@ class SparseElement:
         any coefficient multiplication begins.
         """
         normalized = _module_scalar(self.parent.domain, scalar, graph=graph)
+        # Nonzero scaling over ZZ and QQ preserves the ordered support.
+        # Third-party coefficients still go through their named capabilities.
+        if (
+            type(normalized) is _RationalElement
+            and type(normalized.value) is Rational
+            and all(
+                type(c) is _RationalElement and type(c.value) is Rational
+                for _, c in self._coordinate_pairs
+            )
+        ):
+            q = normalized.value
+            if not q.numerator:
+                return SparseElement._from_canonical(self.parent, ())
+            return SparseElement._from_canonical(
+                self.parent,
+                tuple(
+                    (i, QQ().element(cast(Rational, c.value).multiply(q)))
+                    for i, c in self._coordinate_pairs
+                ),
+            )
+        if (
+            type(normalized) is _IntegerElement
+            and type(normalized.value) is int
+            and all(
+                type(c) is _IntegerElement and type(c.value) is int
+                for _, c in self._coordinate_pairs
+            )
+        ):
+            factor = normalized.value
+            if not factor:
+                return SparseElement._from_canonical(self.parent, ())
+            return SparseElement._from_canonical(
+                self.parent,
+                tuple(
+                    (i, ZZ().element(cast(int, c.value) * factor))
+                    for i, c in self._coordinate_pairs
+                ),
+            )
         pairs = tuple(
             (
                 index,

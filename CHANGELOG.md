@@ -4,6 +4,41 @@
 
 Nothing yet.
 
+## 0.1.12 - 2026-12-23
+
+- This release is about speed; every result stays exact. In a comparison
+  with 0.1.11, more than 19,000 results agreed exactly. Products in the
+  built-in algebras were roughly 10 to 25 times faster, and a set of `E6`
+  characters, tensor products and powers took 0.04 seconds instead of 11.
+- Reduced repeated work in signed polynomial products, Walsh transforms,
+  rational matrices, sparse operator actions, octonion tensor products and
+  Albert arithmetic. The ordinary by split octonion tensor formula now
+  uses 2,840 additions and subtractions, down from 3,512, with the same
+  840 scalar products.
+- Added shared diagonal products for standard Cayley–Dickson multiplication
+  from dimension 16, bounded packing for cyclic and polynomial products,
+  and exact recurrences for left-nested powers.
+- Made irreducible multiplicities the working representation for symmetric
+  and exterior powers. Reused integer root data in characters and branching.
+- Reduced repeated work in algebra reports, identity checks, exact solves,
+  matrix closure, Lie trace forms and matrix products. Added a Jacobi
+  certificate with separate direct and inferred coverage.
+- Indexed rule closure, streamed finite permutations, grouped congruence
+  checks, and reused verified atlas views when the inputs remain unchanged.
+- Made automatic exact multiplication the default for algebra elements
+  and the built-in integer and rational multilinear operations.
+  `A.multiplication()` returns a callable product with formula inspection,
+  operation counts, exact verification and an independent reference method.
+- Reduced repeated work in matrix products, Lie brackets, sparse operators,
+  commutators, polynomial coordinates and trace forms. Integer matrices
+  now support multiplication and scaling directly over `ZZ()`.
+- Added a table-free standard Cayley–Dickson product, exact dense
+  univariate polynomial convolution and specialized Clifford and Albert
+  products. Tensor and doubling constructors now build their tables from
+  nonzero cells.
+- Corrected the README and status page, which still called v0.1.11 untagged.
+- Set the version to `0.1.12`.
+
 ## 0.1.11 - 2026-12-22
 
 - Completed the maximal connected reductive subalgebra catalog for every

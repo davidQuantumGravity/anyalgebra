@@ -253,3 +253,34 @@ def test_internal_evidence_validation_rejects_duplicate_and_nonreplayable_data()
         CompleteClosure._make((a, b), (Derivation._make(b, 0, (b,), (1,)),))
     with pytest.raises(DeductiveDefinitionError, match="max_rounds"):
         BoundExhausted._make((a,), (), True)
+
+
+def test_indexed_rounds_preserve_duplicate_premises_and_first_proof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s = Sort("s")
+    a, b, c, d, e, f, g = (_atom(n, s) for n in "abcdefg")
+    system = DeductiveSystem(
+        (
+            InferenceRule((a, a), c),
+            InferenceRule((a,), b),
+            InferenceRule((b,), d),
+            InferenceRule((c,), d),
+            InferenceRule((b, c), e),
+            InferenceRule((f,), g),
+            InferenceRule((g,), f),
+            InferenceRule((), a),
+        )
+    )
+    first = closure((), system, max_rounds=2)
+    assert type(first) is BoundExhausted and first.conclusions == (a, c, b)
+    assert first.derivations[1].premise_indices == (0, 0)
+    full = closure((), system, max_rounds=3)
+    assert type(full) is CompleteClosure and full.conclusions == (a, c, b, d, e)
+    assert tuple(x.rule_index for x in full.derivations) == (7, 0, 1, 2, 4)
+    with pytest.raises(DeductiveDefinitionError, match="unique"):
+        CompleteClosure._make((a, b, c, d, e, f, g, _atom("a", s)), ())
+    monkeypatch.setattr(Term, "__hash__", None)
+    assert closure((), system, max_rounds=3).derivations == full.derivations
+    with pytest.raises(DeductiveDefinitionError, match="unique"):
+        CompleteClosure._make((a, b, c, d, e, f, g, _atom("a", s)), ())

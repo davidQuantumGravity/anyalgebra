@@ -1,8 +1,7 @@
 # The convenience layer: `anyalgebra.easy`
 
-Status: implemented in the v0.1.1 patch. It adds no mathematics. It wraps the
-kernel so that an everyday calculation is short, and it changes nothing in the
-kernel: `x.raw` is the kernel element and `A.structure` the kernel structure.
+The convenience layer wraps the kernel for everyday calculations.
+`x.raw` is the kernel element and `A.structure` the kernel structure.
 
 ```python
 import anyalgebra.easy as aa
@@ -74,8 +73,154 @@ under [Symbolic elements](#symbolic-elements) below.
 Python evaluates `a * b * c` from left to right, so it means `(a * b) * c`.
 In a nonassociative algebra, write the parentheses.
 
+The native rational evaluator can iterate the linear map `R(v) = v * x`.
+For short powers it can follow a single nonzero basis product at a time
+until a product branches into a sum. When the table proves that the first
+basis vector is a unit, all other basis squares are scalar, and distinct
+nonunit vectors anticommute, the span of the unit and `x` is closed under
+`R`. This gives a recurrence of degree at most two.
+For longer powers a proved dependence among `x, R(x), R²(x), …` gives a
+recurrence. Reducing `t^(n-1)` modulo that recurrence takes
+`O(d² log n)` scalar operations after discovering a relation of degree `d`.
+The size of the exact answer can still grow with `n`. The search is bounded
+and keeps the same left-nested order even when no short relation is found.
+
 Elements of two different handles never combine, even when the handles were
 built the same way. A float is not a scalar.
+
+## Exact multiplication
+
+Write `x * y` for ordinary multiplication. Use `A.multiplication()` to
+inspect the operation, verify its formula or call it directly.
+
+```python
+O = aa.octonions()
+x = O(*range(1, 9))
+y = O(*range(-8, 0))
+mul = O.multiplication()
+assert mul.algorithm == "octonion"
+assert (mul.scalar_multiplications, mul.additions) == (30, 94)
+assert mul.method_for(x, y) == "bilinear"
+assert mul.method_for(O.e1, O.e2) == "indexed"
+assert mul.verify()
+reference = O.multiplication("reference")
+assert x * y == mul(x, y) == reference(x, y)
+```
+
+Both inputs must belong to the same handle as the operation. All methods
+use exact arithmetic. Selecting a particular method leaves `x * y`
+unchanged. Writing `mul.multiply(x, y)` also works.
+
+| Method | How it evaluates a product |
+|---|---|
+| `auto` | Choose per pair using support sizes, denominator growth, coefficient sizes and the detected formula. |
+| `indexed` | Look up a single basis pair directly, or visit active pairs and accumulate their rational contributions. |
+| `integer` | Clear denominators in both inputs and the table, accumulate integer products, then restore fractions. |
+| `bilinear` | Apply two linear input transforms, multiply corresponding terms and reconstruct outputs. Falls back to one product per nonzero cell when no reduction is found. |
+| `reference` | Independently expand the original ordered terms using the module operations. This bypasses the cached table and formulas. |
+
+`mul.algorithm` names the dense formula. The two counts describe that
+formula for dense inputs. A product counts once if both factors depend on
+the inputs. Additions include subtractions and exclude signs, constant
+factors, denominator handling and object construction. Neither count
+predicts elapsed time. Use `method_for(x, y)` to see the actual route.
+For instance, a sparse basis pair can take a single lookup, and direct
+integer accumulation can beat a shorter formula with many additions.
+When unrelated denominators would inflate the integers, `auto` uses
+the indexed method. It can accumulate a separate fraction for each
+output coordinate. Only terms reaching that coordinate affect its
+denominator. If an unreduced denominator would exceed 512 bits or
+an input is too wide, the method uses ordinary fraction arithmetic
+with reduction at each step. Explicit integer and bilinear methods
+force clearing and can be expensive on such inputs.
+
+The automatic method recognizes the ordered coefficients independently of names.
+It checks both split-octonion conventions, standard doublings, row-major
+tensor factors, Albert products, nondegenerate Clifford blades, and power-of-two
+XOR convolution. It can also recognize a cyclic table of any length.
+For the two built-in octonion tables, discovery compares all 64 ordered
+cells directly. Calling `verify()` also evaluates each formula on every
+ordered basis pair, checking both the expanded and fused evaluations.
+For dense cyclic inputs of lengths 4 through 11, the integer method
+takes dot products against a rotated vector. On larger, sufficiently dense
+inputs with small coefficients it packs signed digits and folds the product
+modulo `B^n - 1`. A bound on every coefficient determines the base `B`.
+For wide coefficients at length `n = 2^k`, the bilinear method splits
+`t^n - 1` into `t^(n/2) - 1` and `t^(n/2) + 1`. It needs
+`(3^k + 1) / 2` scalar products. The counts below describe the bilinear
+formula even when `method_for` selects integer packing.
+
+On custom tables the evaluator shares proportional cross
+terms. If the two reversed cells are `a D` and `b D`, a single product
+`(a x_i + b x_j)(y_i + y_j) D` supplies both terms. The formula corrects
+the two diagonal coefficients and keeps the change only when the number
+of products falls.
+
+| Dense formula | Scalar products | Additions |
+|---|---:|---:|
+| Quaternions | 8 | 28 |
+| Split quaternions | 7 | 30 |
+| Octonions | 30 | 94 |
+| Split octonions | 28 | 92 |
+| Ordinary tensor split octonions | 840 | 2,840 |
+| Split tensor ordinary octonions | 840 | 2,792 |
+| Sedenions | 98 | 471 |
+| Standard 32-coordinate doubling | 262 | 1,361 |
+| Cyclic convolution of length 16 | 41 | 215 |
+| Compact Albert algebra | 152 | 851 |
+| Split Albert algebra | 146 | 821 |
+
+The octonion tensor formulas transform eight Walsh combinations and eight
+original rows per input. The coordinate corrections reuse those transformed
+rows. Reversing the factors changes the number of output additions because
+the two octonion formulas have different numbers of corrections.
+
+These are upper bounds on the number of products. They need not give the
+minimum tensor rank. The dispatch rules are deterministic heuristics and
+can vary with operand density and bit length. To compare two methods on
+your own inputs, request both methods on the same handle and call
+each on the same pair. First calls may include indexing and
+formula recognition.
+
+`verify()` checks the full coefficient index and any integer scaling.
+For a transformed formula it checks every ordered basis pair, including
+zero outputs, with the sparse shortcut disabled. This suffices by
+bilinearity. Verification can be much more expensive than a single product.
+The formula is built lazily and can be reused.
+
+### Where the default applies
+
+The ordinary operators and named products select their methods automatically.
+You only need `A.multiplication()` to inspect a method, verify a formula or
+reuse an explicit choice.
+
+| Operation | How work is reduced |
+|---|---|
+| `evaluate_multilinear` over the built-in `ZZ()` and `QQ()` | After parent and coercion checks, binary operations share the algebra table. A ternary operation with full input support can reuse a bounded index of scaled nonzero coefficients. Other arities also share the coefficient product across outputs of one input tuple. |
+| `X @ Y` | Scalar matrices skip zeros. Algebra matrices can share linear transforms across a row or column and reconstruct each dot product once. |
+| `aa.comm(x, y)` and `aa.anticomm(x, y)` | Combine the two orders of the table when useful, including for polynomial coordinates. |
+| Lie brackets | Check antisymmetry on construction, then use one contribution per active unordered pair. Equal supports use the upper triangle directly. |
+| Experimental sparse rational operators | Accumulate each row of a product or commutator with integer coefficients. Normalize its surviving entries in column order. |
+| Jordan trace forms and matrix inner products | Project the required scalar outputs directly from the defining coefficients. |
+| Experimental compact Albert algebra | Evaluate the cubic norm with three squared norms and one ordered octonion product. Construct the left multiplication matrix from its 76 distinct nonzero linear forms. |
+| Experimental Albert operator commutators | When both exact matrices are self-adjoint for the trace form `D`, form `H = Xᵀ D Y` once and recover `D [X,Y] = H - Hᵀ`. Check each matrix before using this identity. |
+| Polynomial coordinates | For symbols and other monomials with coefficient one, collect the table coefficients directly. Reuse equal scalar products within a single multiplication. When many coordinates repeat, combine their weights in each output before expanding the surviving products. Only the scalar polynomials commute. Pack dense grids using a radix for each variable, with the full product degree as the bound. |
+| `A.facts()` | Compute just the seven displayed invariants, using sparse exact equations for dimensions. The full fingerprint still returns its ordered counterexamples and unit witness. |
+
+Repeated algebra matrix products can retain a bounded transform on each
+operand. Each use checks the table and the immutable coordinate tuples.
+Changing an entry forces a fresh calculation. Within one multiplication,
+equal sums of ordered products can share a result. For example, `ab + cd`
+and `cd + ab` agree, even when `ab` and `ba` differ.
+
+These operations keep the declared parent, basis order and parentheses.
+Custom coefficient domains retain their own module operations. When
+a coefficient overrides rational arithmetic, the product uses the ordered
+reference evaluator even if a formula is requested. For a table containing
+such coefficients, `verify()` returns `False` because comparing rational
+values alone cannot certify a custom method. Where an
+experimental API accepts floating point, it keeps its floating-point
+evaluation order.
 
 ## Print forms
 
@@ -200,6 +345,12 @@ A generic element supports `+`, `-`, `*`, powers, `conj()`, `norm()`,
 The polynomials are in `anyalgebra.polynomials`, with `symbols("s t")` for
 free scalars. They add, multiply, substitute and print; they do not factor.
 
+For sufficiently dense polynomials in one variable, multiplication clears
+denominators and packs the signed coefficients into integers. The slot
+width accounts for signs and the maximum number of summands. Sparse or
+multivariate inputs and excessive denominator growth use term-by-term
+multiplication.
+
 ## Comparison
 
 `aa.compare(A, B, ...)` prints the exact fingerprints side by side, one
@@ -233,7 +384,8 @@ dimensions of the center, nucleus, and derivation algebra.
 A request with no unambiguous meaning raises `aa.EasyError`, a `TypeError`
 with a `code`: `parent`, `unit`, `form`, `symbol`, `coordinates`, `division`,
 `power`, `involution`, `norm`, `table`, `structure`, `signature`, `law`, or
-`symbolic`.
+`symbolic`. An unknown multiplication method raises `aa.EasyError` with
+code `method`.
 
 ## Coming from AlgMul
 

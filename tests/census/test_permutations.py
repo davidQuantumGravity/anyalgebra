@@ -148,3 +148,26 @@ def test_nonexact_policy_fails_closed() -> None:
     with pytest.raises(PermutationGenerationError) as caught:
         generate_allowed_permutations(cast(EquivalencePolicy, None))
     assert caught.value.field == "policy"
+
+
+def test_streamed_interleaved_colors_match_lexicographic_group() -> None:
+    from anyalgebra.census.permutations import _ordered
+
+    policy = EquivalencePolicy.relabeling(
+        _core(7),
+        fixed_elements=(3,),
+        sort_blocks=(
+            SortBlock.create(name="odd", elements=(1, 3, 5)),
+            SortBlock.create(name="even", elements=(0, 2, 4, 6)),
+        ),
+    )
+    left = (0, 1, 1, 0, 0, 1, 1)
+    for right in (left, (1, 1, 0, 0, 1, 1, 0), (0,) * 7, (0, 1, 1, 1, 0, 1, 1)):
+        count, group = _ordered(policy, (left, right))
+        expected = tuple(
+            p
+            for p in permutations(range(7))
+            if policy.allows(p) and all(left[i] == right[j] for i, j in enumerate(p))
+        )
+        assert tuple(p.images for p in group) == expected
+        assert count == len(expected)

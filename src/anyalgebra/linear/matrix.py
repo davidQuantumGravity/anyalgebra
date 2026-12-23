@@ -6,9 +6,13 @@ and determinant/inverse/rank semantics are intentionally deferred.
 """
 
 from __future__ import annotations
+
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+
+from anyalgebra._denominators import denominator, integers
+from anyalgebra.core.domains import QQ, ZZ, _IntegerElement, _RationalElement
 from anyalgebra.core.errors import AnyAlgebraError
 
 _MAX_AXIS = 512
@@ -124,6 +128,66 @@ def _call(
     if failure is not None or not _owned(result, parent):
         raise MatrixDefinitionError(f"{stage} failed ({failure or 'foreign-result'})")
     return result
+
+
+_Entries = tuple[tuple[object, ...], ...]
+
+
+def _integer_rows(
+    rows: _Entries, parent: object
+) -> tuple[list[tuple[int, ...]], list[int]] | None:
+    """Give each row its own denominator, with no promotion between parents."""
+    kind = _IntegerElement if parent is ZZ() else _RationalElement
+    for row in rows:
+        for x in row:
+            if type(x) is not kind:
+                return None
+    if parent is ZZ():
+        return [
+            tuple(x.value for x in row)
+            for row in cast(tuple[tuple[_IntegerElement, ...], ...], rows)
+        ], [1] * len(rows)
+    numerators, divisors = [], []
+    for rational_row in cast(tuple[tuple[_RationalElement, ...], ...], rows):
+        values = [entry.value for entry in rational_row]
+        d = denominator(values)
+        if d is None:
+            return None
+        numerators.append(integers(values, d))
+        divisors.append(d)
+    return numerators, divisors
+
+
+def _scalar_product(left: _Entries, right: _Entries, parent: object) -> _Entries | None:
+    """Accumulate each output before dividing by its row and column scales."""
+    a = _integer_rows(left, parent)
+    b = _integer_rows(tuple(zip(*right, strict=True)), parent)
+    if a is None or b is None:
+        return None
+    rows, dr = a
+    columns, dc = b
+    sparse = [
+        [(j, t) for j, t in enumerate(row) if t] for row in zip(*columns, strict=True)
+    ]
+    result: list[tuple[object, ...]] = []
+    # These literal elements are immutable and all share the same parent.
+    zero = ZZ().element(0) if parent is ZZ() else QQ().element(0)
+    for i, row in enumerate(rows):
+        output = [0] * len(columns)
+        for k, x in enumerate(row):
+            if x:
+                for j, y in sparse[k]:
+                    output[j] += x * y
+        if parent is ZZ():
+            result.append(tuple(ZZ().element(t) if t else zero for t in output))
+        else:
+            result.append(
+                tuple(
+                    QQ().element((t, dr[i] * dc[j])) if t else zero
+                    for j, t in enumerate(output)
+                )
+            )
+    return tuple(result)
 
 
 @dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
@@ -328,6 +392,22 @@ class Matrix:
                 raise MatrixDefinitionError(
                     f"scalar construction failed ({failure or 'foreign-result'})"
                 )
+        if (
+            parent is ZZ()
+            and type(scalar) is _IntegerElement
+            and all(type(x) is _IntegerElement for row in self.entries for x in row)
+        ):
+            factor = scalar.value
+            return Matrix._create(
+                self.parent,
+                tuple(
+                    tuple(
+                        ZZ().element(cast(_IntegerElement, x).value * factor)
+                        for x in row
+                    )
+                    for row in self.entries
+                ),
+            )
         return Matrix._create(
             self.parent,
             tuple(
@@ -387,6 +467,12 @@ class Matrix:
             space = MatrixSpace(
                 self.parent.rows, other.parent.columns, self.parent.entry_parent
             )
+        if space.entry_parent is QQ() or space.entry_parent is ZZ():
+            if not work:
+                return space.zero()
+            entries = _scalar_product(self.entries, other.entries, space.entry_parent)
+            if entries is not None:
+                return Matrix._create(space, entries)
         rows = []
         for i in range(space.rows):
             row = []

@@ -20,9 +20,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from fractions import Fraction
-from math import isfinite
+from math import isfinite, lcm
+from operator import itemgetter, mul
 from typing import TypeAlias, cast, overload
 
+from anyalgebra._albert import albert as _albert_formula, coefficients
+from anyalgebra._bilinear import OCTONION, IntCells, Vector
+from anyalgebra._denominators import (
+    Rationals,
+    SparseRows,
+    all_fractions,
+    clear,
+    denominator,
+    exact_product,
+    integers,
+    restore,
+    square_product,
+)
 from anyalgebra.experimental.exact_linear import is_prime, scaled_taylor_action
 from anyalgebra.fixtures.composition import OCTONION_POSITIVE_TRIPLES
 
@@ -69,7 +83,7 @@ def _require_vector(
     result = tuple(value)
     if len(result) != dimension:
         raise ValueError(f"{name} must have exactly {dimension} coordinates")
-    if all(type(entry) is Fraction for entry in result):
+    if all_fractions(result):
         return result
     for entry in result:
         kind = type(entry)
@@ -146,8 +160,16 @@ def octonion_multiply(
     """Multiply two octonions bilinearly with explicit nonassociative order."""
     a = _require_vector(left, 8, "left octonion")
     b = _require_vector(right, 8, "right octonion")
+    if (
+        all_fractions(a)
+        and all_fractions(b)
+        and sum(map(bool, a)) * sum(map(bool, b)) >= 8
+    ):
+        value = exact_product(OCTONION, a, b)
+        if value is not None:
+            return value
     table = _octonion_product_table()
-    result: list[Scalar] = [_fraction() for _ in range(8)]
+    result: list[Scalar] = [_fraction()] * 8
     for i, left_coefficient in enumerate(a):
         if left_coefficient == 0:
             continue
@@ -237,12 +259,52 @@ def _octonionic_matrix_product(
     return tuple(rows)
 
 
+@lru_cache(maxsize=1)
+def _twice_jordan_cells() -> IntCells:
+    """Permute the compact table once into the experimental coordinate order."""
+    p = (0, 17, 26, *range(1, 17), *range(18, 26))
+    return {
+        (p[i], p[j]): tuple((p[k], weight) for k, weight in cell)
+        for (i, j), cell in coefficients().items()
+    }
+
+
+def _hermitian_product(x: Vector, y: Vector) -> Vector:
+    """Apply the shared compact formula in the experimental coordinate order."""
+
+    def diagonal_first(v: Vector) -> Vector:
+        return v[0], v[17], v[26], *v[1:17], *v[18:26]
+
+    z = _albert_formula().apply(diagonal_first(x), diagonal_first(y))
+    return z[0], *z[3:19], z[1], *z[19:27], z[2]
+
+
 def albert_jordan_product(
     left: Sequence[Scalar], right: Sequence[Scalar]
 ) -> AlbertElement:
     """Return ``(XY+YX)/2`` with every octonion product explicitly bracketed."""
-    xy = _octonionic_matrix_product(_albert_matrix(left), _albert_matrix(right))
-    yx = _octonionic_matrix_product(_albert_matrix(right), _albert_matrix(left))
+    x = _require_vector(left, 27, "Albert element")
+    y = _require_vector(right, 27, "Albert element")
+    if all_fractions(x) and all_fractions(y):
+        pair = clear(x, y)
+        if pair is not None:
+            a, b, d = pair
+            if sum(map(bool, a)) * sum(map(bool, b)) <= 27:
+                cells = _twice_jordan_cells()
+                total = [0] * 27
+                support = [(j, v) for j, v in enumerate(b) if v]
+                for i, u in enumerate(a):
+                    if u:
+                        for j, v in support:
+                            for k, c in cells.get((i, j), ()):
+                                total[k] += u * v * c
+                return restore(total, 2 * d)
+            return restore(_hermitian_product(a, b), _albert_formula().divisor * d)
+    # Retain the original floating-point evaluation order and a rational
+    # fallback for inputs with excessive common-denominator growth.
+    first, second = _albert_matrix(x), _albert_matrix(y)
+    xy = _octonionic_matrix_product(first, second)
+    yx = _octonionic_matrix_product(second, first)
     half = Fraction(1, 2)
     result = tuple(
         tuple(
@@ -258,9 +320,27 @@ def albert_trace(value: Sequence[Scalar]) -> Scalar:
     return item[0] + item[17] + item[26]
 
 
+_TRACE_WEIGHTS = tuple(1 if i in (0, 17, 26) else 2 for i in range(27))
+
+
 def albert_trace_form(left: Sequence[Scalar], right: Sequence[Scalar]) -> Scalar:
     """Return the positive trace form ``tr(X o Y)`` on compact ``H_3(O)``."""
-    return albert_trace(albert_jordan_product(left, right))
+    x = _require_vector(left, 27, "Albert element")
+    y = _require_vector(right, 27, "Albert element")
+    if all_fractions(x) and all_fractions(y):
+        pair = clear(x, y)
+        if pair is not None:
+            u, v, d = pair
+            return Fraction(sum(_TRACE_WEIGHTS[i] * u[i] * v[i] for i in range(27)), d)
+        return sum(
+            (
+                a * b if i in (0, 17, 26) else 2 * (a * b)
+                for i, (a, b) in enumerate(zip(x, y, strict=True))
+                if a and b
+            ),
+            Fraction(),
+        )
+    return albert_trace(albert_jordan_product(x, y))
 
 
 def _vector_add(left: Sequence[Scalar], right: Sequence[Scalar]) -> AlbertElement:
@@ -292,8 +372,25 @@ def albert_freudenthal_product(
 def albert_determinant(value: Sequence[Scalar]) -> Scalar:
     """Return the cubic norm ``tr(X o (X x X))/3``."""
     item = _require_vector(value, 27, "Albert element")
+    if all_fractions(item):
+        d = denominator(item)
+        if d is not None:
+            # The three upper edges p, q, r are in positions 12, 13, 23.
+            # The two cyclic contributions have real part <p r, q>.
+            v = integers(item, d)
+            a, b, c = v[0], v[17], v[26]
+            p, q, r = v[1:9], v[9:17], v[18:26]
+            diagonal = (
+                a * b * c
+                - a * sum(map(mul, r, r))
+                - b * sum(map(mul, q, q))
+                - c * sum(map(mul, p, p))
+            )
+            mixed = sum(map(mul, OCTONION.apply(p, r), q))
+            scale = OCTONION.divisor
+            return Fraction(diagonal * scale + 2 * mixed, d**3 * scale)
     cross = albert_freudenthal_product(item, item)
-    return albert_trace(albert_jordan_product(item, cross)) / 3
+    return albert_trace_form(item, cross) / 3
 
 
 def jordan_associator(
@@ -308,9 +405,46 @@ def jordan_associator(
     )
 
 
+_Form = tuple[tuple[int, int], ...]
+
+
+@lru_cache(maxsize=1)
+def _left_layout() -> tuple[
+    tuple[_Form, ...], tuple[Callable[[Rationals], Rationals], ...]
+]:
+    """Index equal linear forms once, including the empty (zero) form."""
+    entries: list[list[_Form]] = [[()] * 27 for _ in range(27)]
+    for (i, j), cell in _twice_jordan_cells().items():
+        for k, c in cell:
+            entries[k][j] += ((i, c),)
+    indices: dict[_Form, int] = {(): 0}
+    rows = tuple(
+        itemgetter(*[indices.setdefault(f, len(indices)) for f in row])
+        for row in entries
+    )
+    return tuple(indices)[1:], rows
+
+
 def left_multiplication_operator(value: Sequence[Scalar]) -> Operator:
     """Return the 27-by-27 coordinate matrix of ``Y -> X o Y``."""
-    columns = tuple(albert_jordan_product(value, basis) for basis in albert_basis())
+    x = _require_vector(value, 27, "Albert element")
+    if all_fractions(x):
+        forms, rows = _left_layout()
+        # Only the three diagonal pair sums combine input coordinates.
+        # Never form a common denominator for unrelated matrix entries.
+        values = [Fraction()]
+        for form in forms:
+            if len(form) == 1:
+                i, w = form[0]
+                t = x[i]
+                values.append(
+                    t if w == 2 else Fraction(w * t.numerator, 2 * t.denominator)
+                )
+            else:
+                values.append(sum((c * x[i] for i, c in form), Fraction()) / 2)
+        distinct = tuple(values)
+        return tuple(row(distinct) for row in rows)
+    columns = tuple(albert_jordan_product(x, basis) for basis in albert_basis())
     return tuple(tuple(column[row] for column in columns) for row in range(27))
 
 
@@ -321,11 +455,41 @@ def _require_operator(value: Sequence[Sequence[Scalar]]) -> Operator:
     return rows
 
 
+def _integer_action(matrix: Operator, u: Vector, dx: int) -> Rationals | None:
+    """Accumulate each dot product in its own bounded, increasing scale."""
+    result = []
+    for row in matrix:
+        total = 0
+        d = largest = 1
+        for j, v in enumerate(row):
+            if type(v) is not Fraction:
+                return None
+            n = v.numerator
+            if n and u[j]:
+                h = v.denominator
+                if d % h:
+                    common = lcm(d, h)
+                    largest = max(largest, h)
+                    if common.bit_length() > largest.bit_length() + 64:
+                        return None
+                    total *= common // d
+                    d = common
+                total += n * (d // h) * u[j]
+        result.append(Fraction(total, d * dx))
+    return tuple(result)
+
+
 def apply_operator(
     operator: Sequence[Sequence[Scalar]], value: Sequence[Scalar]
 ) -> AlbertElement:
     matrix = _require_operator(operator)
     vector = _require_vector(value, 27, "Albert element")
+    if all_fractions(vector):
+        dx = denominator(vector)
+        if dx is not None:
+            result = _integer_action(matrix, integers(vector, dx), dx)
+            if result is not None:
+                return result
     return tuple(
         sum(
             (matrix[row][column] * vector[column] for column in range(27)),
@@ -339,14 +503,23 @@ def matrix_commutator(
     left: Sequence[Sequence[Scalar]], right: Sequence[Sequence[Scalar]]
 ) -> Operator:
     a, b = _require_operator(left), _require_operator(right)
-    zero = a[0][0] * 0
-    rows: list[list[Scalar]] = [[zero for _ in range(27)] for _ in range(27)]
     nonzero_a = tuple(
         tuple((j, value) for j, value in enumerate(row) if value) for row in a
     )
     nonzero_b = tuple(
         tuple((j, value) for j, value in enumerate(row) if value) for row in b
     )
+    if all(all_fractions(r) for matrix in (a, b) for r in matrix):
+        exact = square_product(
+            cast(SparseRows, nonzero_a),
+            cast(SparseRows, nonzero_b),
+            commutator=True,
+            weights=_TRACE_WEIGHTS,
+        )
+        if exact is not None:
+            return exact
+    zero = a[0][0] * 0
+    rows: list[list[Scalar]] = [[zero for _ in range(27)] for _ in range(27)]
     for i in range(27):
         for k, value in nonzero_a[i]:
             for j, right_value in nonzero_b[k]:

@@ -37,6 +37,8 @@ class Rational:
         denominator = _require_builtin_int(self.denominator, name="denominator")
         if denominator == 0:
             raise ZeroDivisionError("rational denominator must not be zero")
+        if denominator == 1:
+            return
         if numerator == 0:
             object.__setattr__(self, "numerator", 0)
             object.__setattr__(self, "denominator", 1)
@@ -70,6 +72,10 @@ class Rational:
     def multiply(self, other: Rational) -> Rational:
         """Return the exact product with another rational payload."""
         right = _require_rational(other)
+        if self.numerator == 0 or right.numerator == right.denominator:
+            return self
+        if right.numerator == 0 or self.numerator == self.denominator:
+            return right
         return Rational(
             self.numerator * right.numerator,
             self.denominator * right.denominator,

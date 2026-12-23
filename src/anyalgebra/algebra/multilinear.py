@@ -9,16 +9,23 @@ dense tensor product of basis dimensions.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import product
-from typing import cast
+from operator import itemgetter
+from typing import TYPE_CHECKING, cast
 
 from anyalgebra.core.coercions import CoercionGraph, CoercionPlan
-from anyalgebra.core.domains import Domain, DomainElement
+from anyalgebra.core.domains import QQ, ZZ, Domain, DomainElement
 from anyalgebra.core.elements import ModuleArithmeticError, SparseElement
 from anyalgebra.core.errors import AnyAlgebraError, CoercionError
 from anyalgebra.core.modules import Basis, FreeModule
+
+if TYPE_CHECKING:
+    from anyalgebra._contraction import _Table, _Ternary
+
+_ENTRY_KEY = itemgetter(0)
 
 
 class MultilinearDefinitionError(AnyAlgebraError, ValueError):
@@ -308,11 +315,29 @@ class StructureConstants:
                     entry_index=position,
                     key=input_indices,
                 )
-        return tuple(
-            (key[-1], coefficient)
-            for key, coefficient in self.entries
-            if key[:-1] == input_indices
+        return self._cell(input_indices)
+
+    def _cell(
+        self, input_indices: tuple[int, ...]
+    ) -> tuple[tuple[int, DomainElement[object]], ...]:
+        """Lookup with validated indices, including sparse element supports."""
+        # from_sparse sorts full keys lexicographically. A strict prefix
+        # precedes its first output, including the empty prefix for arity 0.
+        lo = bisect_left(self.entries, input_indices, key=_ENTRY_KEY)
+        if lo == len(self.entries) or self.entries[lo][0][:-1] != input_indices:
+            return ()
+        # Single-output basis products need only the lower bound and a
+        # check of the following key. Keep the upper bound for long cells.
+        if lo + 1 == len(self.entries) or self.entries[lo + 1][0][:-1] != input_indices:
+            key, c = self.entries[lo]
+            return ((key[-1], c),)
+        hi = bisect_left(
+            self.entries,
+            (*input_indices, self.output_basis.rank),
+            lo=lo + 2,
+            key=_ENTRY_KEY,
         )
+        return tuple((key[-1], c) for key, c in self.entries[lo:hi])
 
     def __eq__(self, other: object) -> bool:
         """Compare defining bases and coefficients without requiring hashability."""
@@ -338,6 +363,11 @@ class MultilinearOperation:
     """One operation view over validated sparse structure constants."""
 
     constants: StructureConstants
+    # These are implementation details of this operation, excluded from its
+    # definition and equality. No global cache keeps an algebra alive.
+    _index: _Table | None = field(init=False, repr=False, compare=False)
+    _ternary: _Ternary | None = field(init=False, repr=False, compare=False)
+    _native_type: type | None = field(init=False, repr=False, compare=False)
     __hash__ = None  # type: ignore[assignment]
 
     def __init__(self, *args: object, **kwargs: object) -> None:
@@ -359,12 +389,32 @@ class MultilinearOperation:
             )
         value = object.__new__(cls)
         object.__setattr__(value, "constants", constants)
+        domain = constants.coefficient_domain
+        native = None
+        if domain is QQ() or domain is ZZ():
+            kind = type(domain.element(0))
+            if all(type(c) is kind for _, c in constants.entries):
+                native = kind
+        object.__setattr__(value, "_native_type", native)
+        object.__setattr__(value, "_index", None)
+        object.__setattr__(value, "_ternary", None)
         return value
 
     @property
     def arity(self) -> int:
         """Expose the declared operation arity."""
         return self.constants.arity
+
+    def _native_inputs(self, operands: tuple[SparseElement, ...]) -> bool:
+        """An owned coefficient can still supply its own arithmetic methods."""
+        kind = self._native_type
+        if kind is None:
+            return False
+        for x in operands:
+            for _, c in x._coordinate_pairs:
+                if type(c) is not kind:
+                    return False
+        return True
 
     def coefficients_for_basis(
         self, *input_indices: int
@@ -933,6 +983,22 @@ def evaluate_multilinear(
 
     planned = _evaluation_plans(structure, cast(tuple[object, ...], elements), graph)
     normalized = _apply_evaluation_plans(structure.module, planned)
+    if selected._native_inputs(normalized):
+        from anyalgebra._contraction import contract
+
+        return contract(structure, normalized)
+    return _evaluate_terms(structure, normalized)
+
+
+def _evaluate_terms(
+    structure: FiniteMultilinearStructure, normalized: tuple[SparseElement, ...]
+) -> SparseElement:
+    """Evaluate checked inputs by the original, term-by-term module operations.
+
+    This independent definition is also the fallback for foreign capabilities.
+    Preserve their multiplication order and exception behavior.
+    """
+    selected = structure.operation
     coordinate_maps = tuple(element.coordinates() for element in normalized)
     result = structure.module.zero()
     try:

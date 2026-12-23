@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TypeAlias, cast
 
+from anyalgebra._elimination import eliminate, integral, reduce_above
 from anyalgebra.core.domains import QQ, _RationalElement
 from anyalgebra.core.errors import AnyAlgebraError
 from anyalgebra.linear.matrix import Matrix, MatrixSpace
@@ -218,6 +219,24 @@ def _reduce(
     entries: tuple[tuple[_RationalElement, ...], ...], columns: int
 ) -> tuple[tuple[tuple[_RationalElement, ...], ...], tuple[int, ...]]:
     """Return deterministic RREF rows and pivot columns after prior preflight."""
+    if entries and columns and len(entries) * columns >= 4:
+        raw = integral(tuple(c.value for c in row) for row in entries)
+        if raw is not None:
+            echelon = eliminate(raw)
+            pivots = reduce_above(echelon)
+            domain = QQ()
+            zero, one = domain.element(0), domain.element(1)
+            output = []
+            for j in pivots:
+                values = [zero] * columns
+                pivot_row_data = echelon[j]
+                for i, v in pivot_row_data.items():
+                    values[i] = (
+                        one if i == j else domain.element((v, pivot_row_data[j]))
+                    )
+                output.append(tuple(values))
+            output.extend([(zero,) * columns] * (len(entries) - len(pivots)))
+            return tuple(output), pivots
     rows = [list(row) for row in entries]
     pivot_columns: list[int] = []
     pivot_row = 0

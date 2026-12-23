@@ -11,9 +11,8 @@ print(ca.is_alternative(O), ca.is_composition(O))   # True True
 print(ca.is_alternative(S), ca.is_composition(S))   # False False
 ```
 
-Every function returns or accepts the handles of the
-[convenience layer](easy.md), so elements multiply with `*` and print in
-every form.
+Algebra constructors return handles of the [convenience layer](easy.md).
+Their elements multiply with `*` and print in every form.
 
 ## The doubling chain
 
@@ -41,9 +40,44 @@ form has signature half and half with an isotropic element, that the
 derivation algebras of H and O have dimensions 3 and 14, and that the
 sedenions contain zero divisors.
 
-These algebras are isomorphic to the pinned `algmul.*.v1` fixtures behind
-`aa.quaternions()` and `aa.octonions()`, but the basis and signs differ. Use
-one convention within a calculation.
+The ordinary quaternion and octonion products agree by index with the
+pinned fixtures in `anyalgebra.easy`. The two split-octonion conventions
+differ by signs on coordinates 5, 6 and 7. Keep one convention within a
+calculation. The [multiplication method](easy.md#exact-multiplication)
+checks these tables separately.
+
+For an octonion product, the output index of each basis pair is the
+bitwise XOR of the input indices. Its sign also depends on the pair.
+The dense transform uses eight Walsh–Hadamard products with input and
+output signs, then corrects each disagreeing cell with twice its signed
+contribution. The ordinary table needs 22 corrections and the split table
+needs 20. For background see [Cariow and Cariowa on Walsh transforms](https://pubmed.ncbi.nlm.nih.gov/34739385/)
+and [Cariow, Cariowa and Kubsik on split octonions](https://arxiv.org/abs/1503.01058).
+
+### Standard tower without a table
+
+When only a product is needed, `ca.cayley_dickson_product(x, y)` accepts two
+coordinate sequences of equal power-of-two length and returns a tuple of
+fractions. Inputs must be integers or fractions in the standard basis
+obtained by repeated doubling with `gamma=-1`.
+
+```python
+x = tuple(range(1, 17))
+y = tuple(range(-16, 0))
+assert ca.cayley_dickson_product(x, y) == (S(*x) * S(*y)).vector
+```
+
+From dimension 16 the dense rule keeps the alternating product in
+transformed coordinates and shares each diagonal product across levels.
+For `N = 2^k` it takes `N (9k - 13) / 4 + 6` variable products and
+`O(N log N)` total scalar arithmetic operations. See the
+[derivation and operation counts](../guides/tower-products.md).
+With integer inputs the evaluator checks that every transformed output
+is divisible by `N/4` before removing the common power of two. The
+returned coordinates are still fractions. Integer bit costs, Python
+allocations and table construction are separate. Sparse inputs and
+inputs with excessive common-denominator growth can use direct signed
+basis products. For other doubling parameters use algebra handles.
 
 ## Involutions, norms, and division
 
@@ -84,6 +118,10 @@ The declared conjugation of a tensor product conjugates both factors.
 ones. Conjugating a commutative factor alone is an automorphism, so it is an
 anti-automorphism only together with the other factor's conjugation; the test
 above shows this for `C tensor H`.
+
+The tensor product applies each factor's linear transforms along its own
+axis. For ordinary tensor split octonions this takes `30 * 28 = 840`
+scalar products.
 
 ## Coming from AlgMul
 

@@ -78,6 +78,8 @@ class IntegerDomain:
 
     def element(self, value: object) -> _IntegerElement:
         """Construct or idempotently return an immutable normalized integer."""
+        if type(value) is int:
+            return _IntegerElement(parent=self, value=value)
         if isinstance(value, _IntegerElement):
             if value.parent is self:
                 return value
@@ -159,6 +161,10 @@ class RationalDomain:
 
     def element(self, value: object) -> _RationalElement:
         """Construct or idempotently return an immutable normalized QQ element."""
+        # Exact literals cannot be foreign domain elements. Normalize them
+        # directly, avoiding a runtime protocol inspection per coordinate.
+        if type(value) is tuple or type(value) is int or type(value) is Rational:
+            return _RationalElement(parent=self, value=self.normalize(value))
         if isinstance(value, _RationalElement):
             if value.parent is self:
                 return value

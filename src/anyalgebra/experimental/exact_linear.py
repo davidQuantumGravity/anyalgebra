@@ -13,8 +13,61 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
-from itertools import combinations
 from math import ceil, isfinite, lcm
+
+from anyalgebra._denominators import denominator, restore, scaled
+from anyalgebra._lie_checks import JacobiCertificate, jacobi, trace_gram
+
+_IntegerRows = dict[int, list[tuple[int, int]]]
+
+
+def _single_entry_product(
+    a: _IntegerRows, b: _IntegerRows, divisor: int, commutator: bool
+) -> tuple[tuple[int, int, Fraction], ...]:
+    """Both operators have exactly one entry in each row. Columns may repeat."""
+    entries = []
+    for i in range(len(a)):
+        k, x = a[i][0]
+        j, y = b[k][0]
+        v = x * y
+        if not commutator:
+            entries.append((i, j, Fraction(v, divisor)))
+            continue
+        k, x = b[i][0]
+        h, y = a[k][0]
+        w = x * y
+        if h == j:
+            if v != w:
+                entries.append((i, j, Fraction(v - w, divisor)))
+        else:
+            # Emit the two columns in canonical order, even when BA comes first.
+            if h < j:
+                entries.append((i, h, Fraction(-w, divisor)))
+            entries.append((i, j, Fraction(v, divisor)))
+            if h > j:
+                entries.append((i, h, Fraction(-w, divisor)))
+    return tuple(entries)
+
+
+def _integer_product(
+    a: _IntegerRows, b: _IntegerRows, divisor: int, commutator: bool
+) -> tuple[tuple[int, int, Fraction], ...]:
+    """Combine both orders in a single sparse row before normalizing it."""
+    rows = sorted(a.keys() | b.keys()) if commutator else sorted(a)
+    entries = []
+    for i in rows:
+        row: dict[int, int] = {}
+        for k, v in a.get(i, ()):
+            for j, w in b.get(k, ()):
+                row[j] = row.get(j, 0) + v * w
+        if commutator:
+            for k, v in b.get(i, ()):
+                for j, w in a.get(k, ()):
+                    row[j] = row.get(j, 0) - v * w
+        for j, value in sorted(row.items()):
+            if value:
+                entries.append((i, j, Fraction(value, divisor)))
+    return tuple(entries)
 
 
 def _require_exact_scalar(value: Fraction | int) -> Fraction:
@@ -64,6 +117,9 @@ class SparseRationalOperator:
     _hash_cache: int = field(
         default=_HASH_NOT_COMPUTED, init=False, repr=False, compare=False
     )
+    _rows: tuple[int, _IntegerRows] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def from_mapping(
@@ -87,6 +143,7 @@ class SparseRationalOperator:
         object.__setattr__(operator, "dimension", dimension)
         object.__setattr__(operator, "entries", entries)
         object.__setattr__(operator, "_hash_cache", _HASH_NOT_COMPUTED)
+        object.__setattr__(operator, "_rows", None)
         return operator
 
     @classmethod
@@ -157,11 +214,55 @@ class SparseRationalOperator:
             tuple(sorted((column, row, value) for row, column, value in self.entries)),
         )
 
+    def _integer_rows(self) -> tuple[int, _IntegerRows] | None:
+        if self._rows is not None:
+            return self._rows
+        d = denominator(v for _, _, v in self.entries)
+        if d is None:
+            return None
+        rows: _IntegerRows = {}
+        for i, j, v in self.entries:
+            rows.setdefault(i, []).append((j, scaled(v, d)))
+        result = d, rows
+        # Reuse small basis operators without retaining a second copy of
+        # large one-off intermediates.
+        if len(self.entries) <= 4096:
+            object.__setattr__(self, "_rows", result)
+        return result
+
     def __matmul__(self, right: SparseRationalOperator) -> SparseRationalOperator:
         if not isinstance(right, SparseRationalOperator):
             return NotImplemented
+        return self._product(right, commutator=False)
+
+    def _product(
+        self, right: SparseRationalOperator, *, commutator: bool
+    ) -> SparseRationalOperator:
         if self.dimension != right.dimension:
             raise ValueError("operator dimensions do not match")
+        if not self.entries or not right.entries or (commutator and self is right):
+            return SparseRationalOperator._from_canonical(self.dimension, ())
+        a, b = self._integer_rows(), right._integer_rows()
+        if a is not None and b is not None:
+            product = _integer_product
+            if (
+                len(self.entries) == len(a[1]) == self.dimension
+                and len(right.entries) == len(b[1]) == self.dimension
+            ):
+                product = _single_entry_product
+            return SparseRationalOperator._from_canonical(
+                self.dimension,
+                product(a[1], b[1], a[0] * b[0], commutator),
+            )
+        if commutator:
+            return self._fraction_product(right).add(
+                right._fraction_product(self).scale(-1)
+            )
+        return self._fraction_product(right)
+
+    def _fraction_product(
+        self, right: SparseRationalOperator
+    ) -> SparseRationalOperator:
         right_by_row: dict[int, list[tuple[int, Fraction]]] = {}
         for row, column, value in right.entries:
             right_by_row.setdefault(row, []).append((column, value))
@@ -175,18 +276,30 @@ class SparseRationalOperator:
         return SparseRationalOperator._from_exact_cells(self.dimension, result)
 
     def commutator(self, right: SparseRationalOperator) -> SparseRationalOperator:
-        return (self @ right).add((right @ self).scale(-1))
+        if not isinstance(right, SparseRationalOperator):
+            raise TypeError("sparse operators multiply only with sparse operators")
+        return self._product(right, commutator=True)
 
     def apply(self, value: Sequence[Fraction | int]) -> tuple[Fraction, ...]:
         entries = tuple(value)
-        if any(type(entry) not in {Fraction, int} for entry in entries):
-            raise TypeError("vector entries must be exact integers or Fractions")
-        vector = tuple(Fraction(entry) for entry in entries)
-        if len(vector) != self.dimension:
+        for entry in entries:
+            if type(entry) is not Fraction and type(entry) is not int:
+                raise TypeError("vector entries must be exact integers or Fractions")
+        if len(entries) != self.dimension:
             raise ValueError("vector dimension does not match operator")
-        result = [Fraction() for _ in vector]
+        a, d = self._integer_rows(), denominator(entries)
+        if a is not None and d is not None:
+            vector = [v.numerator * (d // v.denominator) for v in entries]
+            values = [0] * self.dimension
+            for i, row_values in a[1].items():
+                total = 0
+                for j, c in row_values:
+                    total += c * vector[j]
+                values[i] = total
+            return restore(values, a[0] * d)
+        result = [Fraction()] * self.dimension
         for row, column, coefficient in self.entries:
-            result[row] += coefficient * vector[column]
+            result[row] += coefficient * entries[column]
         return tuple(result)
 
     def apply_float(self, value: Sequence[float | Fraction | int]) -> tuple[float, ...]:
@@ -479,42 +592,7 @@ def sparse_trace_gram(
     dimension = family[0].dimension
     if any(operator.dimension != dimension for operator in family):
         raise ValueError("all operators must have the same dimension")
-    denominator = 1
-    for operator in family:
-        for _, _, coefficient in operator.entries:
-            denominator = lcm(denominator, coefficient.denominator)
-    scaled = tuple(
-        tuple(
-            (
-                row,
-                column,
-                coefficient.numerator * (denominator // coefficient.denominator),
-            )
-            for row, column, coefficient in operator.entries
-        )
-        for operator in family
-    )
-    transposed = tuple(
-        {(column, row): numerator for row, column, numerator in entries}
-        for entries in scaled
-    )
-    square = denominator * denominator
-    size = len(family)
-    rows = [[Fraction() for _ in range(size)] for _ in range(size)]
-    for left in range(size):
-        entries = scaled[left]
-        for right in range(left, size):
-            lookup = transposed[right].get
-            total = 0
-            for row, column, numerator in entries:
-                other = lookup((row, column))
-                if other is not None:
-                    total += numerator * other
-            if total:
-                entry = Fraction(total, square)
-                rows[left][right] = entry
-                rows[right][left] = entry
-    return tuple(tuple(row) for row in rows)
+    return trace_gram(tuple(operator.entries for operator in family))
 
 
 SparseBracket = Sequence[tuple[int, Fraction]]
@@ -590,24 +668,17 @@ def jacobi_basis_triples(
     keeps rational arithmetic out of the ``C(n, 3)`` loop.
     """
     _, scaled = integer_bracket_table(table)
-    checked = 0
-    for first, second, third in combinations(range(len(scaled)), 3):
-        total: dict[int, int] = {}
-        for left, middle, right in (
-            (first, second, third),
-            (second, third, first),
-            (third, first, second),
-        ):
-            outer = scaled[left][middle]
-            if not outer:
-                continue
-            for intermediate, inner_value in outer:
-                for output, outer_value in scaled[intermediate][right]:
-                    total[output] = total.get(output, 0) + inner_value * outer_value
-        if total and any(total.values()):
-            return checked, (first, second, third)
-        checked += 1
-    return checked, None
+    certificate = jacobi(scaled, generate=False)
+    return certificate.certified_triples, certificate.failure
+
+
+def jacobi_certificate(table: Sequence[Sequence[SparseBracket]]) -> JacobiCertificate:
+    """Prove Jacobi by derivation closure, keeping direct and inferred counts apart.
+
+    For an exhaustive direct evaluation use jacobi_basis_triples instead.
+    Both functions validate the bracket and return the first failing triple.
+    """
+    return jacobi(integer_bracket_table(table)[1], generate=True)
 
 
 def is_prime(value: int) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import combinations
 from anyalgebra.core.errors import AnyAlgebraError
 from anyalgebra.structures.terms import Term
 
@@ -38,8 +39,8 @@ def _terms(values: Iterable[Term], field: str) -> tuple[Term, ...]:
 
 def _is_ground(term: Term) -> bool:
     """Return whether an exact term contains no variable leaf."""
-    return term.variable_value is None and all(
-        _is_ground(child) for child in term.arguments
+    return term.variable_value is None and (
+        not term.arguments or all(_is_ground(child) for child in term.arguments)
     )
 
 
@@ -114,17 +115,24 @@ class Derivation:
             type(conclusion) is not Term
             or type(premises) is not tuple
             or type(premise_indices) is not tuple
-            or any(type(x) is not Term for x in premises)
-            or any(not _is_ground(x) for x in premises)
             or not _is_ground(conclusion)
             or len(premises) != len(premise_indices)
             or type(rule_index) is not int
             or rule_index < 0
-            or any(type(i) is not int or i < 0 for i in premise_indices)
         ):
             raise DeductiveDefinitionError(
                 field="derivation", reason="invalid derivation evidence"
             )
+        for term, position in zip(premises, premise_indices, strict=True):
+            if (
+                type(term) is not Term
+                or not _is_ground(term)
+                or type(position) is not int
+                or position < 0
+            ):
+                raise DeductiveDefinitionError(
+                    field="derivation", reason="invalid derivation evidence"
+                )
         value = object.__new__(cls)
         object.__setattr__(value, "conclusion", conclusion)
         object.__setattr__(value, "rule_index", rule_index)
@@ -161,11 +169,10 @@ class CompleteClosure:
             raise DeductiveDefinitionError(
                 field="closure", reason="derivations must be exact Derivation values"
             )
-        for index, conclusion in enumerate(conclusions):
-            if _index(list(conclusions[:index]), conclusion) is not None:
-                raise DeductiveDefinitionError(
-                    field="closure", reason="conclusions must be unique"
-                )
+        if not _unique(conclusions):
+            raise DeductiveDefinitionError(
+                field="closure", reason="conclusions must be unique"
+            )
 
         initial_count = len(conclusions) - len(derivations)
         if initial_count < 0:
@@ -238,6 +245,16 @@ def _same_term(left: Term, right: Term) -> bool:
         ) from error
 
 
+def _unique(conclusions: tuple[Term, ...]) -> bool:
+    """Check all conclusions without rebuilding each prefix during replay."""
+    if len(conclusions) >= 6:
+        try:
+            return len(set(conclusions)) == len(conclusions)
+        except (TypeError, RecursionError):
+            pass
+    return all(not _same_term(x, y) for x, y in combinations(conclusions, 2))
+
+
 def _index(values: list[Term], term: Term) -> int | None:
     for index, value in enumerate(values):
         if _same_term(value, term):
@@ -255,6 +272,62 @@ def _applicable(rule: InferenceRule, values: list[Term]) -> tuple[int, ...] | No
     return tuple(indices)
 
 
+def _indexed_closure(
+    premises: tuple[Term, ...], rules: tuple[InferenceRule, ...], limit: int
+) -> CompleteClosure | BoundExhausted:
+    """Notify only rules waiting for each newly visible premise.
+
+    Repeated premises have repeated subscriptions. A rule reaches zero only
+    once. Batching notifications preserves synchronous rounds and sorting by
+    original index preserves the first derivation of each conclusion.
+    """
+    positions: dict[Term, int] = {}
+    for premise in premises:
+        positions.setdefault(premise, len(positions))
+    missing = [len(rule.premises) for rule in rules]
+    waiting: dict[Term, list[int]] = {}
+    ready = []
+    for index, rule in enumerate(rules):
+        if not rule.premises:
+            ready.append(index)
+        for premise in rule.premises:
+            waiting.setdefault(premise, []).append(index)
+    frontier = list(positions)
+    derivations: list[Derivation] = []
+    rounds = 0
+    while True:
+        for term in frontier:
+            for index in waiting.pop(term, ()):
+                missing[index] -= 1
+                if not missing[index]:
+                    ready.append(index)
+        frontier = []
+        if len(ready) > 1:
+            ready.sort()
+        for index in ready:
+            rule = rules[index]
+            if rounds >= limit:
+                if rule.conclusion not in positions:
+                    return BoundExhausted._make(
+                        tuple(positions), tuple(derivations), limit
+                    )
+                continue
+            # Each position is unique and smaller than the next free slot.
+            # Insert and test with one structural hash of the conclusion.
+            slot = len(positions)
+            if positions.setdefault(rule.conclusion, slot) != slot:
+                continue
+            indices = tuple([positions[v] for v in rule.premises])
+            frontier.append(rule.conclusion)
+            derivations.append(
+                Derivation._make(rule.conclusion, index, rule.premises, indices)
+            )
+        if not frontier:
+            return CompleteClosure._make(tuple(positions), tuple(derivations))
+        rounds += 1
+        ready.clear()
+
+
 def closure(
     premises: Iterable[Term], system: DeductiveSystem, *, max_rounds: int
 ) -> CompleteClosure | BoundExhausted:
@@ -267,23 +340,31 @@ def closure(
         raise DeductiveDefinitionError(
             field="max_rounds", reason="must be a non-negative built-in int"
         )
+    initial = _terms(premises, "premises")
+    if len(system.rules) >= 6 or len(initial) >= 8:
+        try:
+            return _indexed_closure(initial, system.rules, max_rounds)
+        except (TypeError, RecursionError):
+            # Structural equality remains sufficient for unhashable terms.
+            pass
     values: list[Term] = []
-    for premise in _terms(premises, "premises"):
+    for premise in initial:
         if _index(values, premise) is None:
             values.append(premise)
     derivations: list[Derivation] = []
     rounds = 0
     while True:
         pending: list[tuple[Term, Derivation]] = []
-        visible = values[:]
+        visible = values
+        pending_terms: list[Term] = []
         for rule_index, rule in enumerate(system.rules):
             indices = _applicable(rule, visible)
-            pending_terms = [conclusion for conclusion, _ in pending]
             if (
                 indices is not None
                 and _index(visible, rule.conclusion) is None
                 and _index(pending_terms, rule.conclusion) is None
             ):
+                pending_terms.append(rule.conclusion)
                 pending.append(
                     (
                         rule.conclusion,

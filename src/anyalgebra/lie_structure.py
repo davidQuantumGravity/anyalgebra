@@ -29,6 +29,7 @@ from itertools import combinations, product
 from math import isqrt
 
 from anyalgebra.easy import EasyError
+from anyalgebra._elimination import eliminate, integral, kernel as _integer_kernel
 from anyalgebra.lie import (
     LieAlgebra,
     Vector,
@@ -139,6 +140,9 @@ GaussVector = tuple[Gauss, ...]
 
 def _kernel(rows: Sequence[Sequence[Fraction]], width: int) -> list[Vector]:
     """Return a basis of the vectors ``x`` with ``rows @ x == 0``."""
+    raw = integral(rows)
+    if raw is not None:
+        return list(_integer_kernel(eliminate(raw), width))
     reduced: list[list[Fraction]] = []
     pivots: list[int] = []
     for source in rows:

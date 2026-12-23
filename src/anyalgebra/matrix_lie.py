@@ -131,9 +131,10 @@ def _hermitian_action(
 
 def _sparse_constants(source: Algebra) -> SparseTable:
     """Return the nonzero coordinates of each basis product ``e_a e_b``."""
+    cells = source._product_table.cells
     return [
-        [[(c, value) for c, value in enumerate(cell) if value] for cell in row]
-        for row in source.constants()
+        [list(cells.get((i, j), ())) for j in range(source.rank)]
+        for i in range(source.rank)
     ]
 
 
@@ -152,9 +153,11 @@ def _times(
         if x:
             row = table[a]
             for b, y in enumerate(v):
-                if y:
-                    for c, value in row[b]:
-                        found[c] = found.get(c, Fraction(0)) + x * y * value
+                if y and (cell := row[b]):
+                    p = x * y
+                    for c, value in cell:
+                        t = p if value == 1 else -p if value == -1 else p * value
+                        found[c] = found[c] + t if c in found else t
     return found
 
 

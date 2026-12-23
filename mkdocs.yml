@@ -39,6 +39,7 @@ exclude_docs: |
   !/guides/mathematical-test-manual.md
   !/guides/quaternions-and-octonions.md
   !/guides/split-composition-controls.md
+  !/guides/tower-products.md
   !/reference/*.md
   !/specifications/v0.0-spec.md
   !/specifications/v0.1-capability-matrix.md
@@ -65,6 +66,7 @@ nav:
       - Kernel quickstart: api/v0.0-quickstart.md
   - Guides:
       - Quaternions and octonions: guides/quaternions-and-octonions.md
+      - Exact Cayley–Dickson products: guides/tower-products.md
       - Finite algebra census and atlas: guides/finite-algebra-census.md
       - Split-composition controls: guides/split-composition-controls.md
       - The mathematical tests: guides/mathematical-test-manual.md

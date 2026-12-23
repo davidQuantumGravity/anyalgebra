@@ -89,6 +89,39 @@ def test_nullary_and_unary_closure_are_not_mistaken_for_binary_closure() -> None
     assert nullary.congruences == (((0,), (1,)), ((0, 1),))
     assert unary.substructures == ((0, 1),)
     assert unary.congruences == (((0,), (1,)), ((0, 1),))
+    assert (nullary.compatibility_pairs_checked, unary.compatibility_pairs_checked) == (
+        2,
+        6,
+    )
+
+
+def test_ternary_group_indices_preserve_the_actual_ordered_pair_count() -> None:
+    inputs = tuple(product(range(3), repeat=3))
+    outputs = tuple((a * b + c) % 3 for a, b, c in inputs)
+    report = analyze_finite_subobjects(_core(3, 3), outputs)
+    partitions = (
+        ((0,), (1,), (2,)),
+        ((0, 1), (2,)),
+        ((0, 2), (1,)),
+        ((0,), (1, 2)),
+        ((0, 1, 2),),
+    )
+    visits = 0
+    found = []
+    for partition in partitions:
+        classes = _block_index(partition)
+        compatible = True
+        for left, right in product(inputs, repeat=2):
+            if all(classes[i] == classes[j] for i, j in zip(left, right, strict=True)):
+                visits += 1
+                compatible &= (
+                    classes[_apply(outputs, 3, left)]
+                    == classes[_apply(outputs, 3, right)]
+                )
+        if compatible:
+            found.append(partition)
+    assert report.compatibility_pairs_checked == visits == 3**3 + 3 * 5**3 + 9**3
+    assert set(report.congruences) == set(found)
 
 
 def test_bare_carrier_ideal_and_derivation_requests_are_unsupported() -> None:

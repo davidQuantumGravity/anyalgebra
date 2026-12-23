@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+from itertools import islice
 from typing import TypeAlias
 
 from anyalgebra.core.errors import AnyAlgebraError
@@ -24,7 +25,7 @@ from .invariants import (
     invariant_comparison_record,
 )
 from .partition import compute_invariant_partition
-from .permutations import generate_allowed_permutations
+from .permutations import _ordered
 from .spec import CensusSpecCore
 from .table_codes import OperationTableCodeError, rank_operation_table
 from .transport import TableTransportCertificate, transport_operation_table
@@ -696,14 +697,8 @@ def search_isomorphism(
     )
     left_partition = compute_invariant_partition(checked_core, left, policy)
     right_partition = compute_invariant_partition(checked_core, right, policy)
-    group = generate_allowed_permutations(policy)
-    compatible = tuple(
-        permutation
-        for permutation in group
-        if all(
-            left_partition.colors[old] == right_partition.colors[permutation(old)]
-            for old in range(checked_core.carrier_size)
-        )
+    count, compatible = _ordered(
+        policy, (left_partition.colors, right_partition.colors)
     )
     witness: TableTransportCertificate | None = None
     examined = 0
@@ -719,8 +714,8 @@ def search_isomorphism(
         left_outputs=left,
         right_outputs=right,
         witness=witness,
-        total_allowed_count=len(group),
-        color_compatible_count=len(compatible),
+        total_allowed_count=policy.permutation_count,
+        color_compatible_count=count,
         permutations_examined=examined,
     )
 
@@ -1024,19 +1019,13 @@ def compare_isomorphism(
 
     left_partition = compute_invariant_partition(checked_core, left, policy)
     right_partition = compute_invariant_partition(checked_core, right, policy)
-    group = generate_allowed_permutations(policy)
-    compatible = tuple(
-        permutation
-        for permutation in group
-        if all(
-            left_partition.colors[old] == right_partition.colors[permutation(old)]
-            for old in range(checked_core.carrier_size)
-        )
+    count, compatible = _ordered(
+        policy, (left_partition.colors, right_partition.colors)
     )
-    search_limit = len(compatible) if limit is None else min(limit, len(compatible))
+    search_limit = count if limit is None else min(limit, count)
     witness: TableTransportCertificate | None = None
     examined = 0
-    for permutation in compatible[:search_limit]:
+    for permutation in islice(compatible, search_limit):
         examined += 1
         certificate = transport_operation_table(checked_core, left, permutation)
         if certificate.target_outputs == right:
@@ -1044,15 +1033,15 @@ def compare_isomorphism(
             break
     if witness is not None:
         return Isomorphic.from_transport(witness)
-    if examined == len(compatible):
+    if examined == count:
         search = IsomorphismSearchResult._create(
             core=checked_core,
             equivalence=policy,
             left_outputs=left,
             right_outputs=right,
             witness=None,
-            total_allowed_count=len(group),
-            color_compatible_count=len(compatible),
+            total_allowed_count=policy.permutation_count,
+            color_compatible_count=count,
             permutations_examined=examined,
         )
         return ExhaustiveNonIsomorphic._create(search)
@@ -1068,7 +1057,7 @@ def compare_isomorphism(
         bound_name="max_permutations",
         bound_limit=limit,
         examined_count=examined,
-        remaining_count=len(compatible) - examined,
+        remaining_count=count - examined,
     )
 
 

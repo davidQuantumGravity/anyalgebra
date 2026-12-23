@@ -112,6 +112,9 @@ def _octonion_table() -> ProductTable:
     return tuple(rows)
 
 
+OCTONION_TABLE: ProductTable = _octonion_table()
+
+
 _FIXTURES: tuple[_CompositionFixtureMetadata, ...] = (
     _CompositionFixtureMetadata(
         identifier="algmul.H.v1",
@@ -128,7 +131,7 @@ _FIXTURES: tuple[_CompositionFixtureMetadata, ...] = (
     _CompositionFixtureMetadata(
         identifier="algmul.O.v1",
         basis_labels=("1", "e1", "e2", "e3", "e4", "e5", "e6", "e7"),
-        product_table=_octonion_table(),
+        product_table=OCTONION_TABLE,
         source_anchors=("docs/conventions/conventions-v0.0.md#4.4-octonions",),
     ),
     _CompositionFixtureMetadata(
